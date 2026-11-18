@@ -84,22 +84,47 @@ spec:
         default: "/"
       protocol:
         title:  Protocol
-        description: The AMQP protocol to use.
+        description: "`amqp` for a plain connection, or `amqps` for a connection encrypted with TLS, which checks the certificate of the broker and its host name."
         type: string
         enum: ["amqp", "amqps"]
         default: "amqp"
+      sslTruststoreLocation:
+        title: "SSL Truststore Location"
+        description: "The location of a trust store, in JKS or PKCS12 format, with the certificate of the authority that signed the certificate of the broker, such as `file:/etc/rabbitmq/truststore.p12`, or `classpath:truststore.p12` for one on the classpath. A path without `file:` is looked up on the classpath. Needed only with `amqps` when the broker uses a certificate that Java does not trust by default, such as one from a private or self-signed authority. Not used with `amqp`."
+        type: string
+        example: "file:/etc/rabbitmq/truststore.p12"
+      sslTruststorePassword:
+        title: "SSL Truststore Password"
+        description: "The password of the trust store in `sslTruststoreLocation`."
+        type: string
+        format: password
+        x-descriptors:
+        - urn:camel:group:credentials
   dependencies:
     - "camel:spring-rabbitmq"
     - "camel:kamelet"
+    - "camel:groovy"
   template:
     beans:
+      - name: rabbitConnectionFactoryBean
+        type: "#class:org.springframework.amqp.rabbit.connection.RabbitConnectionFactoryBean"
+        properties:
+          singleton: false
+          uri: "{{protocol}}://{{host}}:{{port}}"
+          virtualHost: "{{vhost}}"
+          username: "{{?username}}"
+          password: "{{?password}}"
+          trustStore: "{{?sslTruststoreLocation}}"
+          trustStorePassphrase: "{{?sslTruststorePassword}}"
+      # Camel 4.22 cannot create a template bean with builderClass, so the script calls getObject() of the factory bean
+      - name: rabbitConnectionFactory
+        type: "#class:com.rabbitmq.client.ConnectionFactory"
+        scriptLanguage: groovy
+        script: 'rtc.camelContext.registry.lookupByName(rtc.camelContext.resolvePropertyPlaceholders("{{rabbitConnectionFactoryBean}}")).object'
       - name: connectionFactory
         type: "#class:org.springframework.amqp.rabbit.connection.CachingConnectionFactory"
-        properties:
-          username: '{{?username}}'
-          password: '{{?password}}'
-          uri: '{{protocol}}://{{host}}:{{port}}'
-          virtualHost: "{{vhost}}"
+        constructors:
+          0: "#bean:{{rabbitConnectionFactory}}"
     from:
       uri: "kamelet:source"
       steps:
