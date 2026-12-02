@@ -26,31 +26,49 @@ Optional parameters:
 - `synchronousPull`: Specifies to synchronously pull batches of messages (default: false)
 - `maxMessagesPerPoll`: The maximum number of messages to receive from the server in a single API call
 - `concurrentConsumers`: The number of parallel streams to consume from the subscription
+- `ackMode`: `AUTO` (when not set) or `NONE`, see below
+- `maxDeliveryAttempts`: How many deliveries of a notification to process at most, on a subscription with a dead-letter topic
 
 === Usage example
 
-```yaml
-apiVersion: camel.apache.org/v1alpha1
-kind: KameletBinding
-metadata:
-  name: google-storage-event-based-source-binding
-spec:
-  source:
-    ref:
-      kind: Kamelet
-      apiVersion: camel.apache.org/v1alpha1
-      name: google-storage-event-based-source
-    properties:
-      projectId: "my-gcp-project"
-      subscriptionName: "storage-events-subscription"
-      serviceAccountKey: "{{service-account-key-base64}}"
-      bucketNameOrArn: "my-storage-bucket"
-      synchronousPull: true
-      maxMessagesPerPoll: 10
-      concurrentConsumers: 2
-  sink:
-    ref:
-      kind: Service
-      apiVersion: v1
-      name: my-service
-```
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:google-storage-event-based-source"
+      parameters:
+        projectId: "my-gcp-project"
+        subscriptionName: "storage-events-subscription"
+        serviceAccountKey: "{{service-account-key-base64}}"
+        bucketNameOrArn: "my-storage-bucket"
+        synchronousPull: true
+        maxMessagesPerPoll: 10
+        concurrentConsumers: 2
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Acknowledging Notifications
+
+With `ackMode` not set, or `AUTO`, a notification is acknowledged once it has been processed, and given back to Pub/Sub when its processing fails, so that Pub/Sub delivers it again.
+
+With `ackMode: NONE`, the route acknowledges each notification itself, with the object in the `CamelGooglePubsubAcknowledge` header, as described for the Google Pubsub Source Kamelet. A notification that is not acknowledged is delivered again: with `synchronousPull`, once the acknowledgement deadline of the subscription has passed; otherwise after an hour.
+
+On a subscription with a dead-letter topic, a notification that has been delivered `maxDeliveryAttempts` times is given back without being processed, until Pub/Sub moves it to the dead-letter topic. When `maxDeliveryAttempts` is not set, the maximum of the dead-letter policy of the subscription is used.
+
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:google-storage-event-based-source"
+      parameters:
+        projectId: "my-project-123"
+        subscriptionName: "bucket-events-sub"
+        serviceAccountKey: "{{gcp.serviceAccountKey}}"
+        bucketNameOrArn: "my-bucket"
+        maxDeliveryAttempts: 3
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----

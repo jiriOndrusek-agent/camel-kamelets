@@ -27,10 +27,20 @@ metadata:
     camel.apache.org/kamelet.namespace: "Transformation"
   labels:
     camel.apache.org/kamelet.type: "action"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "XJ Template Action"
-    description: Apply the XJ Template Transformation to transform JSON to XML and XML to JSON.
+    description: |-
+      Converts each message from XML to JSON, or from JSON to XML, with an XSLT stylesheet that decides what the result looks like.
+
+      Use it to map the XML of one system to the JSON of another, or the other way round, when the fixed mapping of `xj-identity-action` does not give the shape you need.
+
+      Input: XML or JSON as text, bytes or a stream, as `direction` says. With `JSON2XML` the stylesheet sees the JSON as XML in which each value is an `object` element with its name and type in `xj:name` and `xj:type` attributes, such as `<object xj:name="qty" xj:type="int">2</object>`; select a field with `object[@xj:name='qty']`.
+
+      Output: the body is JSON text or XML text. With `XML2JSON` the stylesheet must write that same form, which becomes JSON: `<object xj:type="object"><object xj:name="qty" xj:type="int">2</object></object>` gives `{"qty":2}`. The prefix `xj` stands for the namespace `http://camel.apache.org/component/xj`. The headers are kept.
+
+      Good to know: the stylesheet is loaded from a file, the classpath or a URL given by the `template` option; it cannot come from the message. Headers that start with `CamelXslt` are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - direction
       - template
@@ -38,15 +48,22 @@ spec:
     properties:
       direction:
         title: Direction
-        description: The transform direction.
+        description: "Which way to convert: `XML2JSON` turns XML into JSON, and `JSON2XML` turns JSON into XML."
         type: string
         enum: ["XML2JSON", "JSON2XML"]
       template:
         title: Template
-        description: The inline template to apply a transformation through template.
+        description: "Where to load the XSLT stylesheet from, not the stylesheet itself: `file://` followed by the path of a file, `classpath://` followed by a resource in the application, or an `http://` or `https://` URL."
         type: string
-        example: "file:////template.vm"
+        example: "file:///opt/templates/order.xsl"
         pattern: "^(http|https|file|classpath|ref|bean)://.*"
+  dataTypes:
+    # No 'default:' here on purpose: `direction` decides whether the input and the output are XML or
+    # JSON. See #3117.
+    in:
+      headers: {}
+    out:
+      headers: {}
   dependencies:
   - "camel:xj"
   - "camel:kamelet"
@@ -54,5 +71,7 @@ spec:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelXslt*
         - to:
-            uri: "xj:?resourceUri={{template}}&transformDirection={{direction}}"
+            uri: "xj:{{template}}?transformDirection={{direction}}"

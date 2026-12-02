@@ -25,6 +25,15 @@
         ssl: "{{mongodb.ssl}}"
         sslValidationEnabled: "{{mongodb.sslValidationEnabled}}"
         persistentTailTracking: false
+        # a replica set with one member has no secondary, so the Kamelet reads from the primary;
+        readPreference: SECONDARY_PREFERRED
       steps:
-      - to:
-          uri: "kamelet:log-sink"
+        # what the Kamelet gives: the Java type of the body and the Content-Type
+        - setHeader:
+            name: X-Body-Type
+            simple: "${body.getClass().getName()}"
+        - setHeader:
+            name: X-Content-Type
+            simple: "ct=${header.Content-Type}"
+        - to:
+            uri: "{{http.sink.url}}/result"

@@ -90,7 +90,7 @@ public class ValidateKameletsMojo extends AbstractMojo {
             String cleanName = "";
             if (!deps.isEmpty()) {
                 if (deps.get(0) != null) {
-                if (deps.get(0).equals("camel:jackson") && deps.size() > 1) {
+                if ((deps.get(0).equals("camel:jackson3") || deps.get(0).equals("camel:jackson")) && deps.size() > 1) {
                     cleanName = deps.get(1).replace("camel:", "");
                 } else {
                     cleanName = deps.get(0).replace("camel:", "");
@@ -112,7 +112,7 @@ public class ValidateKameletsMojo extends AbstractMojo {
                     cleanName = "google-calendar-stream";
                 }
                 // the parameters of from: are options of the component of its uri; the dependency is only a guess
-                // of it, wrong for a source that polls with timer: (azure-storage-blob-changefeed-source)
+                // of it, wrong for a source that polls with timer:
                 Object fromUri = f.get("uri");
                 if (fromUri instanceof String u && !u.startsWith("kamelet:")) {
                     String fromScheme = u.contains(":") ? u.substring(0, u.indexOf(':')) : u;
@@ -132,11 +132,20 @@ public class ValidateKameletsMojo extends AbstractMojo {
                         StringBuilder availableParams = new StringBuilder();
                         ceInternal.forEach(_param -> availableParams.append(_param).append(" "));
                         for (Map.Entry<String, Object> entry : p.entrySet()) {
-                            if (!entry.getKey().equals("period") && (!name.equals("set-kafka-key-action") && !name.equals("sftp-source") && !name.equals("timer-source") && !name.equals("cron-source") && !name.equals("fhir-source") && !name.equals("beer-source") && !name.equals("cassandra-source") && !name.equals("cassandra-sink") && !name.equals("kafka-azure-schema-registry-source" ) && !name.equals("kafka-azure-schema-registy-sink") && !name.equals("aws-kinesis-source") && !name.equals("kafka-apicurio-registry-not-secured-source") && !name.equals("kafka-batch-apicurio-registry-not-secured-source") && !name.equals("kafka-batch-azure-schema-registry-source") && !name.equals("kafka-batch-apicurio-registry-source") && !name.equals("kafka-not-secured-apicurio-registry-json-source") && !name.equals("kafka-not-secured-apicurio-registry-source"))) {
+                            if (!entry.getKey().equals("period") && (!name.equals("set-kafka-key-action") && !name.equals("sftp-source") && !name.equals("timer-source") && !name.equals("cron-source") && !name.equals("fhir-source") && !name.equals("cassandra-sink") && !name.equals("aws-kinesis-source"))) {
                                 // a multi value option takes its entries by prefix: mail.imaps.auth.mechanisms on imaps
                                 boolean prefixed = ce.stream().anyMatch(o -> o.isMultiValue() && o.getPrefix() != null
                                         && !o.getPrefix().isEmpty() && entry.getKey().startsWith(o.getPrefix()));
-                                if (!ceInternal.contains(entry.getKey()) && !prefixed) {
+                                // a Map or Properties option takes its entries as option[key]:
+                                // sslClientProps[com.ibm.ssl.trustStore] on paho
+                                String key = entry.getKey();
+                                int bracket = key.indexOf('[');
+                                boolean mapEntry = bracket > 0 && key.endsWith("]")
+                                        && ce.stream().anyMatch(o -> o.getName().equals(key.substring(0, bracket))
+                                                && o.getJavaType() != null
+                                                && (o.getJavaType().equals("java.util.Properties")
+                                                        || o.getJavaType().startsWith("java.util.Map")));
+                                if (!ceInternal.contains(key) && !prefixed && !mapEntry) {
                                     getLog().error("Kamelet Name: " + name);
                                     getLog().error("Scheme Name: " + cleanName);
                                     getLog().error("Parameter: " + entry.getKey());

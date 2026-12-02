@@ -23,4 +23,90 @@ For more information, see the https://docs.aws.amazon.com/sdk-for-java/latest/de
 
 In the header, you can optionally set the `file` / `ce-file` property to specify the name of the file to upload.
 
-If you do not set the property in the header, the Kamelet uses the exchange ID for the file name.
+If you do not set the property in the header, the Kamelet uses a generated unique ID for the file name.
+
+When the `keyName` option is set, the `file` / `ce-file` header is not used, and every message is written to that key, replacing the previous file.
+
+=== Example with Encryption by a KMS Key and a Storage Class
+
+A bucket policy can require every file to be encrypted with a given key of AWS KMS (SSE-KMS); an upload without it is
+refused with `AccessDenied`. Set **useAwsKMS** and **awsKMSKeyId** to encrypt the files with that key, and
+**storageClass** to store them in another class than `STANDARD`:
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:kafka-source"
+      parameters:
+        topic: "invoices"
+        bootstrapServers: "kafka.example.com:9092"
+        saslAuthType: "NONE"
+      steps:
+        - to:
+            uri: "kamelet:aws-s3-sink"
+            parameters:
+              bucketNameOrArn: "my-bucket"
+              region: "eu-west-1"
+              useDefaultCredentialsProvider: true
+              useAwsKMS: true
+              awsKMSKeyId: "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+              storageClass: "STANDARD_IA"
+----
+
+The credentials need the permission to use the key (`kms:GenerateDataKey`), and whoever reads the files the permission
+to decrypt with it (`kms:Decrypt`). Without **awsKMSKeyId**, **useAwsKMS** has no effect. To ask for the encryption with keys that S3 manages
+(SSE-S3) instead, as some bucket policies require, set **useSSES3** to `true`. The storage class can be any class of
+S3, such as `STANDARD_IA`, `INTELLIGENT_TIERING` or `GLACIER_IR`; a file in `GLACIER` or `DEEP_ARCHIVE` must be restored
+before it can be read. A `CamelAwsS3StorageClass` header on the message takes precedence over **storageClass**.
+
+=== Example with Multipart Uploads and Conditional Writes
+
+S3 takes at most 5 GB in one upload. With **multiPartUpload** set to `true`, a file of **partSize** bytes or more is
+uploaded in parts, one request per part, and S3 joins them into one file; smaller files are still uploaded in one
+request. **partSize** is 25 MB (`26214400`) when it is not set. S3 takes parts of at least 5 MB (`5242880`), except the
+last one, and at most 10,000 parts per file, so for a file of 500 GB the parts must be at least 50 MB. An upload that fails is
+aborted, so that S3 discards the parts sent so far.
+
+With **conditionalWritesEnabled** set to `true`, a file is stored only when its key does not exist yet in the bucket.
+The upload of an existing key fails with `PreconditionFailed` (status 412), and the message fails; the file in the
+bucket is not changed. Use it when a file must never be replaced, such as received documents kept as they came.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "file:/data/outbox"
+      steps:
+        - setHeader:
+            name: file
+            simple: "archive/$\{header.CamelFileName}"
+        - to:
+            uri: "kamelet:aws-s3-sink"
+            parameters:
+              bucketNameOrArn: "my-bucket"
+              region: "eu-west-1"
+              useDefaultCredentialsProvider: true
+              multiPartUpload: true
+              partSize: 104857600
+              conditionalWritesEnabled: true
+----
+
+=== Through an HTTP Proxy
+
+Where AWS can be reached only through an HTTP proxy, as in many company networks, set `proxyHost` and `proxyPort` to the proxy. `proxyProtocol` is how the Kamelet talks to the proxy itself, not to AWS: it is `HTTPS` when it is not set, so set it to `HTTP` for a proxy that takes plain HTTP, such as Squid. The calls to AWS stay encrypted, as the proxy only passes them on. The Kamelet has no option for a proxy user or password.
+
+The step that sends to the Kamelet, in a route:
+
+[source,yaml,subs='+attributes,macros']
+----
+- to:
+    uri: "kamelet:aws-s3-sink"
+    parameters:
+      bucketNameOrArn: "my-bucket"
+      region: "eu-west-1"
+      useDefaultCredentialsProvider: true
+      proxyHost: "proxy.example.com"
+      proxyPort: 3128
+      proxyProtocol: "HTTP"
+----

@@ -28,51 +28,152 @@ metadata:
     camel.apache.org/kamelet.namespace: "Azure"
   labels:
     camel.apache.org/kamelet.type: "source"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "Azure Servicebus Source"
-    description: Consume Messages from Azure Servicebus.
+    description: |-
+      Receives the messages of a queue, or of a topic subscription, in Azure Service Bus, one message each.
+
+      Use it to process work or events that other applications send through Service Bus, one at a time or several at once, including a queue with sessions, or to read the messages that Service Bus has dead-lettered. To read new blobs from Event Grid events that arrive in a Service Bus queue, use `azure-storage-blob-event-based-source`.
+
+      Output: the body is the body of the Service Bus message, as bytes, and the `Content-Type` header is `application/octet-stream`. The headers give its ID (`CamelAzureServiceBusMessageId`), its custom properties (`CamelAzureServiceBusApplicationProperties`, a Map), the content type that the sender set (`CamelAzureServiceBusContentType`), its correlation ID, subject, enqueued time and delivery count, its session ID (`CamelAzureServiceBusSessionId`) when it was sent with one, and, for a dead-lettered message, why it was dead-lettered (`CamelAzureServiceBusDeadLetterReason` and `CamelAzureServiceBusDeadLetterErrorDescription`).
+
+      Good to know: with the default `serviceBusReceiveMode` of `PEEK_LOCK`, a message is removed only once it has been processed; a message whose processing fails is given back and received again, until Service Bus moves it to the dead-letter queue after the maximum delivery count (10 by default). With `enableDeadLettering` set to `true`, it is moved to the dead-letter queue straight away instead, with the exception as the reason, such as `java.lang.IllegalStateException: Invalid order`. With `RECEIVE_AND_DELETE`, a message is removed as soon as it is received, so a failure loses it. For a topic, set `serviceBusType` to `topic` and `subscriptionName`.
+
+      The messages are processed one at a time, in the order they arrive, unless a step of the integration works asynchronously, such as a delay. With `maxConcurrentCalls` set above 1, that many are processed at the same time, in no particular order.
+
+      A queue or subscription created with sessions enabled can be read only with `sessionEnabled` set to `true`: without it, the integration starts but receives nothing, and logs a warning from Service Bus every few seconds (`It is not possible for an entity that requires sessions to create a non-sessionful message receiver`). With sessions, the messages of one session are received in the order they were sent, and the next one only once the previous one has been processed, unless a step of the integration works asynchronously, such as a delay. A message whose processing fails is received again before the next one of its session, unless `enableDeadLettering` moves it to the dead-letter queue. `maxConcurrentSessions` sessions, 1 by default, are read at the same time; the messages of different sessions have no order between them. `maxConcurrentCalls` counts for each session: above 1, the messages of one session are processed at the same time too, and lose their order.
+
+      To read the dead-letter queue, set `subQueue` to `DEAD_LETTER_QUEUE`, and leave `sessionEnabled` unset even when the queue has sessions, because the dead-letter queue has none. A dead-lettered message whose processing fails is not moved anywhere else: it is given back and received again straight away, over and over, and holds up the dead letters behind it.
+
+      To log in with an Azure identity instead of a connection string, set `credentialType` to `AZURE_IDENTITY` and `fullyQualifiedNamespace`, and leave `connectionString` unset.
     required:
       - topicOrQueueName
-      - connectionString
     type: object
     properties:
       topicOrQueueName:
-        title: Topic Or Queue Name
-        description: Topic Or Queue Name for the Azure Servicebus instance
+        title: Topic or Queue Name
+        description: The name of the queue, or of the topic, to receive the messages from. For a topic, also set `serviceBusType` to `topic` and `subscriptionName`.
         type: string
+        example: orders
       connectionString:
         title: Connection String
-        description: Connection String for Azure Servicebus instance
+        description: "The connection string of the Service Bus namespace, from the Azure portal: the namespace, then Settings, Shared access policies, a policy, Primary Connection String. It starts with `Endpoint=sb://`. Required with the default `credentialType`, `CONNECTION_STRING`."
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       serviceBusReceiveMode:
-        title: Servicebus Receive Mode
-        description: Sets the receive mode for the receiver
+        title: Service Bus Receive Mode
+        description: "`PEEK_LOCK`, the default, removes a message only once it has been processed, and gives it back when processing fails. `RECEIVE_AND_DELETE` removes each message as soon as it is received, so a message whose processing fails is lost."
         type: string
-        default: PEEK_LOCK
+        default: "PEEK_LOCK"
         enum: ["PEEK_LOCK", "RECEIVE_AND_DELETE"]
       subscriptionName:
         title: Subscription Name
-        description: Sets the name of the subscription in the topic to listen to. This parameter is mandatory in case of topic.
+        description: The name of the subscription of the topic to receive from. Required when `serviceBusType` is `topic`; not used for a queue.
         type: string
+        example: all-orders
       serviceBusType:
-        title: Servicebus Type
-        description: The service bus type of connection to execute. Queue is for typical queue option and topic for subscription based model.
+        title: Service Bus Type
+        description: Whether `topicOrQueueName` is a `queue` or a `topic`.
         type: string
-        default: queue
+        default: "queue"
         enum: ["queue", "topic"]
       credentialType:
         title: Credential Type
-        description: Determines the credential strategy to adopt.
+        description: How to log in to Service Bus. `CONNECTION_STRING`, the default, uses `connectionString`. `AZURE_IDENTITY` uses the Azure identity of the environment, such as the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` environment variables, a managed identity or the Azure CLI login, and needs `fullyQualifiedNamespace`. `TOKEN_CREDENTIAL` also needs `fullyQualifiedNamespace`, and a `com.azure.core.credential.TokenCredential` bean in the Camel registry.
         type: string
-        enum: ["AZURE_IDENTITY", "CONNECTION_STRING", "TOKEN_CREDENTIAL"]
         default: "CONNECTION_STRING"
+        enum: ["AZURE_IDENTITY", "CONNECTION_STRING", "TOKEN_CREDENTIAL"]
+      fullyQualifiedNamespace:
+        title: Fully Qualified Namespace
+        description: The host name of the Service Bus namespace, such as `my-namespace.servicebus.windows.net`, without `sb://` or `https://`. Required with `credentialType` `AZURE_IDENTITY` or `TOKEN_CREDENTIAL`; not used with `CONNECTION_STRING`, where the connection string names the namespace.
+        type: string
+        pattern: "^[A-Za-z0-9][A-Za-z0-9.-]*$"
+        example: my-namespace.servicebus.windows.net
+      sessionEnabled:
+        title: Sessions Enabled
+        description: Set to `true` to read a queue or subscription created with sessions enabled, which can be read no other way. The messages of one session are then received in the order they were sent, one after the other. Leave it unset for a queue or subscription without sessions, and for a dead-letter queue, which cannot be read with it.
+        type: boolean
+      maxConcurrentSessions:
+        title: Max Concurrent Sessions
+        description: With `sessionEnabled`, how many sessions are read at the same time, 1 when unset. The Kamelet keeps reading a session until it has had no message for a minute, so with 1, the messages of another session wait meanwhile. Messages of the same session are always received one at a time.
+        type: integer
+        minimum: 1
+        example: 8
+      subQueue:
+        title: Sub-Queue
+        description: Set to `DEAD_LETTER_QUEUE` to read the dead-letter queue of the queue or subscription, where Service Bus moves the messages that could not be delivered or processed, or to `TRANSFER_DEAD_LETTER_QUEUE` for the messages that could not be forwarded or transferred. Leave it unset to read the queue or subscription itself.
+        type: string
+        enum: ["DEAD_LETTER_QUEUE", "TRANSFER_DEAD_LETTER_QUEUE"]
+      maxConcurrentCalls:
+        title: Max Concurrent Calls
+        description: How many messages are processed at the same time, 1 when unset. Above 1, the messages are no longer processed in the order they arrive. With `sessionEnabled`, it counts for each session, so the messages of one session are processed at the same time too, and lose the order that sessions otherwise keep.
+        type: integer
+        minimum: 1
+        example: 8
+      enableDeadLettering:
+        title: Enable Dead Lettering
+        description: "Set to `true` to move a message whose processing fails to the dead-letter queue straight away, instead of giving it back to be received again until the maximum delivery count of the queue is reached. The dead-lettered message has the exception as its reason (`CamelAzureServiceBusDeadLetterReason` when read back), such as `java.lang.IllegalStateException: Invalid order`, and its stack trace as the error description. Works only with the default `serviceBusReceiveMode`, `PEEK_LOCK`. While reading a dead-letter queue with `subQueue`, it does nothing: a failing dead letter is still received again."
+        type: boolean
   types:
     out:
       mediaType: application/octet-stream
+  dataTypes:
+    out:
+      default: binary
+      types:
+        binary:
+          format: "application-octet-stream"
+          description: "The body of the Service Bus message, as bytes."
+          mediaType: application/octet-stream
+      headers:
+        CamelAzureServiceBusMessageId:
+          title: Message ID
+          description: The ID of the message.
+          type: string
+        CamelAzureServiceBusTopicOrQueueName:
+          title: Topic or Queue Name
+          description: The name of the queue or topic the message was received from, as set in `topicOrQueueName`.
+          type: string
+        CamelAzureServiceBusApplicationProperties:
+          title: Application Properties
+          description: The custom properties of the message, as a Map.
+          type: object
+        CamelAzureServiceBusContentType:
+          title: Content Type
+          description: The content type of the message, when the sender set one.
+          type: string
+        CamelAzureServiceBusCorrelationId:
+          title: Correlation ID
+          description: The correlation ID of the message, when the sender set one.
+          type: string
+        CamelAzureServiceBusSubject:
+          title: Subject
+          description: The subject (label) of the message, when the sender set one.
+          type: string
+        CamelAzureServiceBusEnqueuedTime:
+          title: Enqueued Time
+          description: When the message was accepted by Service Bus.
+          type: object
+        CamelAzureServiceBusDeliveryCount:
+          title: Delivery Count
+          description: How many times the message has been delivered, this time included.
+          type: integer
+        CamelAzureServiceBusSessionId:
+          title: Session ID
+          description: The session ID of the message, when the sender set one, as it must for a queue or subscription with sessions.
+          type: string
+        CamelAzureServiceBusDeadLetterReason:
+          title: Dead Letter Reason
+          description: For a message read from the dead-letter queue, why it was dead-lettered, such as `MaxDeliveryCountExceeded` for a message whose processing failed too many times.
+          type: string
+        CamelAzureServiceBusDeadLetterErrorDescription:
+          title: Dead Letter Error Description
+          description: For a message read from the dead-letter queue, the description of why it was dead-lettered.
+          type: string
   dependencies:
     - "camel:azure-servicebus"
     - "camel:kamelet"
@@ -81,11 +182,17 @@ spec:
       uri: azure-servicebus
       parameters:
         topicOrQueueName: "{{topicOrQueueName}}"
-        connectionString: "RAW({{connectionString}})"
+        connectionString: "RAW({{?connectionString}})"
         credentialType: "{{credentialType}}"
+        fullyQualifiedNamespace: "{{?fullyQualifiedNamespace}}"
         serviceBusReceiveMode: "{{serviceBusReceiveMode}}"
         serviceBusType: "{{serviceBusType}}"
         subscriptionName: "{{?subscriptionName}}"
+        sessionEnabled: "{{?sessionEnabled}}"
+        maxConcurrentSessions: "{{?maxConcurrentSessions}}"
+        subQueue: "{{?subQueue}}"
+        maxConcurrentCalls: "{{?maxConcurrentCalls}}"
+        enableDeadLettering: "{{?enableDeadLettering}}"
       steps:
         - setBody:
             expression:

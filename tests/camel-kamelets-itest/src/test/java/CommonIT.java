@@ -25,7 +25,6 @@ import org.citrusframework.junit.jupiter.CitrusSupport;
 import org.citrusframework.junit.jupiter.CitrusTestFactory;
 import org.citrusframework.junit.jupiter.CitrusTestFactorySupport;
 import org.citrusframework.spi.BindToRegistry;
-import org.citrusframework.util.SocketUtils;
 import org.junit.jupiter.api.DynamicTest;
 
 import static org.citrusframework.actions.CreateVariablesAction.Builder.createVariables;
@@ -35,7 +34,7 @@ import static org.citrusframework.http.endpoint.builder.HttpEndpoints.http;
 @CitrusSupport
 public class CommonIT {
 
-    private final int httpServerPort = SocketUtils.findAvailableTcpPort();
+    private final int httpServerPort = ServerPorts.next();
 
     @BindToRegistry
     HttpServer httpServer = http()
@@ -77,6 +76,11 @@ public class CommonIT {
     @CitrusTestFactory
     public Stream<DynamicTest> crypto() {
         return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("crypto");
+    }
+
+    @CitrusTestFactory
+    public Stream<DynamicTest> pgp() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("pgp");
     }
 
     @CitrusTestFactory
@@ -133,6 +137,11 @@ public class CommonIT {
     }
 
     @CitrusTestFactory
+    public Stream<DynamicTest> json() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("json");
+    }
+
+    @CitrusTestFactory
     public Stream<DynamicTest> xj() {
         return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("xj");
     }
@@ -145,5 +154,30 @@ public class CommonIT {
     @CitrusTestFactory
     public Stream<DynamicTest> kafkaRouter() {
         return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("kafkarouter");
+    }
+
+    @CitrusTestFactory
+    public Stream<DynamicTest> pqc() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("pqc");
+    }
+
+    @CitrusTestFactory
+    public Stream<DynamicTest> exec() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("exec");
+    }
+
+    @CitrusTestFactory
+    public Stream<DynamicTest> graphql() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("graphql");
+    }
+
+    @CitrusTestFactory
+    public Stream<DynamicTest> splunk() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("splunk");
+    }
+
+    @CitrusTestFactory
+    public Stream<DynamicTest> geo() {
+        return CitrusTestFactorySupport.factory(TestLoader.YAML).packageScan("geo");
     }
 }

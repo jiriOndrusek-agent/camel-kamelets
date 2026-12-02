@@ -21,6 +21,86 @@ NATS is designed for cloud-native environments with features like:
 - Multi-tenancy support
 - Service mesh integration
 
-=== Authentication and Security
+=== Login
 
-Supports various authentication mechanisms and secure connections for enterprise deployments and sensitive data scenarios.
+For a server that needs a user and password, put them in the address in `servers`, as `nats://user:password@host:4222`, or put a token there, as `nats://token@host:4222`.
+
+For a server with decentralized authentication, such as Synadia Cloud, log in with a NATS credentials file (`.creds`), which holds a user JWT and the NKey seed of the user. Set its location in `credentialsFilePath`, as `file:` followed by the path of the file. The `nsc generate creds` command makes one:
+
+[source,bash]
+----
+nsc generate creds --account APP --name app-user > app-user.creds
+----
+
+=== TLS with a Private Certificate Authority
+
+With `secure: true` the Kamelet connects with TLS, which a server with TLS in its configuration requires, and checks the certificate of the server against the certificate authorities that Java trusts. When the server has a certificate from a private or self-signed authority, put the certificate of that authority in a trust store file (JKS or PKCS12):
+
+[source,bash]
+----
+keytool -importcert -alias nats-ca -file ca.pem -keystore truststore.p12 -storetype PKCS12 -storepass changeit
+----
+
+The Kamelet has no option for the trust store. Set it in the application properties, as the global TLS settings of Camel, and tell the NATS component to use them. With Camel JBang or Camel Main, in `application.properties`:
+
+[source,properties]
+----
+camel.ssl.enabled=true
+camel.ssl.trustStore=file:/etc/nats/truststore.p12
+camel.ssl.trustStorePassword=changeit
+camel.component.nats.useGlobalSslContextParameters=true
+----
+
+That trust store then replaces the one of Java for every NATS connection of the application that has `secure` set. An address that starts with `tls://` also connects with TLS, but it uses that trust store only when `secure` is true.
+
+=== Example with TLS and a Credentials File
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:timer-source"
+      parameters:
+        message: "hello"
+        period: 5000
+      steps:
+        - to:
+            uri: "kamelet:nats-sink"
+            parameters:
+              servers: "tls://nats.example.com:4222"
+              topic: "orders.created"
+              secure: true
+              credentialsFilePath: "file:/etc/nats/app-user.creds"
+----
+
+=== JetStream
+
+A plain NATS subject stores nothing: only the receivers subscribed at that moment get the message. A JetStream stream
+stores the messages of the subjects it takes in. With `jetstreamEnabled: true`, the Kamelet waits until that stream
+has stored each message, and sending fails with `503 No Responders Available For Request` when no stream takes in the
+subject in `topic`. The stream must exist already: create it with `nats-source` and `jetstreamEnabled`, or with the
+`nats` command line tool:
+
+[source,bash]
+----
+nats stream add ORDERS --subjects "orders.created" --defaults
+----
+
+The sink does not use `jetstreamName`: the message goes to the stream that takes in the subject, whatever its name.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:timer-source"
+      parameters:
+        message: "hello"
+        period: 5000
+      steps:
+        - to:
+            uri: "kamelet:nats-sink"
+            parameters:
+              servers: "nats://localhost:4222"
+              topic: "orders.created"
+              jetstreamEnabled: true
+----

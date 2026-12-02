@@ -14,12 +14,13 @@ The MySQL Source Kamelet supports the following configurations:
 - **Query**: SQL query to execute (required)
 - **Database Name**: Name of the MySQL database (required)
 - **Server Port**: Port number for the MySQL server (default: 3306)
-- **Period**: Interval between query executions in milliseconds
-- **Connection Properties**: Additional JDBC connection properties
+- **Delay**: How long to wait after one run of the query before the next, in milliseconds (default: 500)
+- **Consumed Query**: An SQL statement run for each row once it is sent, to mark the row as read or delete it, so that it is not read again
+- **Connection Properties**: Extra settings for the MySQL JDBC driver, such as `sslMode=REQUIRED` to always use TLS
 
 === Output Format
 
-The Kamelet outputs query results as JSON objects. Each row from the result set is converted to a JSON object with column names as keys.
+The Kamelet sends one message per row of the query result. Each row is a JSON object with the column names as keys. Without `consumedQuery`, the same rows are read again on every run of the query.
 
 === Usage Example
 
@@ -34,7 +35,7 @@ The Kamelet outputs query results as JSON objects. Each row from the result set 
         password: "dbpass"
         databaseName: "orders"
         query: "SELECT * FROM orders WHERE status = 'PENDING'"
-        period: 30000
+        delay: 30000
       steps:
         - to:
             uri: "kamelet:log-sink"
@@ -54,13 +55,13 @@ The Kamelet outputs query results as JSON objects. Each row from the result set 
         password: "dbpass"
         databaseName: "analytics"
         query: "SELECT id, name, created_at FROM users WHERE created_at > NOW() - INTERVAL 1 HOUR"
-        period: 60000
+        delay: 60000
       steps:
         - to:
             uri: "kamelet:log-sink"
 ----
 
-=== Example with Parameterized Query
+=== Example with a Filter
 
 [source,yaml,subs='+attributes,macros']
 ----
@@ -73,7 +74,7 @@ The Kamelet outputs query results as JSON objects. Each row from the result set 
         password: "dbpass"
         databaseName: "inventory"
         query: "SELECT * FROM products WHERE stock_level < 10"
-        period: 120000
+        delay: 120000
       steps:
         - to:
             uri: "kamelet:log-sink"
@@ -82,3 +83,87 @@ The Kamelet outputs query results as JSON objects. Each row from the result set 
 === Connection Management
 
 The kamelet manages database connections automatically, including connection pooling and reconnection on failures. Query execution is scheduled at the specified interval.
+
+=== Connecting with TLS
+
+Set `connectionProperties` to pass settings to the MySQL JDBC driver (Connector/J), as `name=value` pairs separated by
+`;`. Without it, the driver uses TLS only when the server offers it, and does not check the certificate of the server.
+Set `sslMode=REQUIRED` to always use TLS.
+
+[source,yaml,subs='+attributes,macros']
+----
+connectionProperties: "sslMode=REQUIRED"
+----
+
+=== Reading Rows in Batches
+
+`maxMessagesPerPoll` limits how many rows one poll sends. The other rows are read by the next polls, because
+`consumedQuery` marks the rows that were sent and `query` leaves them out. `onConsumeFailed` marks a row when the next
+step fails for it, so that it is not read again and again. `initialDelay` sets how long to wait before the first poll,
+in milliseconds (one second when not set).
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:mysql-source"
+      parameters:
+        serverName: "db.example.com"
+        username: "dbuser"
+        password: "dbpass"
+        databaseName: "shop"
+        query: "SELECT * FROM accounts WHERE processed = 0 AND failed = 0"
+        consumedQuery: "UPDATE accounts SET processed = 1 WHERE id = :#id"
+        onConsumeFailed: "UPDATE accounts SET failed = 1 WHERE id = :#id"
+        maxMessagesPerPoll: 100
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== All the Rows of a Poll in One Message
+
+With `useIterator` set to false, each poll that finds rows sends one message: a JSON array with all of them. Set
+`routeEmptyResultSet` to true to also get a message, `[]`, from a poll that finds none.
+
+`consumedQuery` and `onConsumeFailed` cannot use `:#column` in this mode. `onConsumeBatchComplete` runs once after the
+message is sent, and can mark all the rows at once. A row added after `query` ran is not in the message, so such a
+statement must not mark it: the example below is only safe when nothing adds rows while the Kamelet polls.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:mysql-source"
+      parameters:
+        serverName: "db.example.com"
+        username: "dbuser"
+        password: "dbpass"
+        databaseName: "shop"
+        query: "SELECT * FROM accounts WHERE processed = 0"
+        useIterator: false
+        onConsumeBatchComplete: "UPDATE accounts SET processed = 1 WHERE processed = 0"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Connection Pool
+
+The Kamelet keeps a pool of connections to the database:
+
+* `maxTotal`: the most connections it opens at the same time, 8 when not set.
+* `maxIdle`: the most unused connections it keeps open, 8 when not set.
+* `maxWaitMillis`: how long a message waits for a free connection when `maxTotal` are in use, in milliseconds, before
+  it fails. When not set, it waits as long as it takes.
+
+While it sends the rows of a poll, the source keeps one connection, and `consumedQuery`, `onConsumeFailed` and
+`onConsumeBatchComplete` each need a second one. Do not set `maxTotal` to 1 when you use them: they then wait for a
+connection for ever, or fail after `maxWaitMillis`.
+
+[source,yaml,subs='+attributes,macros']
+----
+maxTotal: 4
+maxIdle: 2
+maxWaitMillis: 5000
+----

@@ -27,30 +27,112 @@ metadata:
     camel.apache.org/kamelet.namespace: "Messaging"
   labels:
     camel.apache.org/kamelet.type: "source"
+    camel.apache.org/kamelet.verified: "true"
     camel.apache.org/requires.runtime: camel-k
 spec:
   definition:
     title: "JMS - Apache Artemis Source"
-    description: "Receive data from an Apache Artemis message broker by using JMS."
+    description: |-
+      Receives each message from a queue or a topic in an Apache ActiveMQ Artemis broker, through JMS.
+
+      Use it to process work that other applications put on a queue, such as orders or jobs, or to react to events published on a topic. For another broker that speaks AMQP 1.0, use `jms-amqp-10-source`.
+
+      Output: the body is text for a JMS text message, bytes for a bytes message, and a Map for a map message. The JMS properties of the message become headers, along with the JMS headers such as `JMSMessageID`, `JMSDestination`, `JMSTimestamp`, `JMSPriority` and `JMSRedelivered`.
+
+      Good to know: From a queue, each message is removed when it is received, even when the rest of the flow then fails, unless `transacted` is true or `acknowledgementModeName` is `CLIENT_ACKNOWLEDGE`: then a message whose flow failed is delivered again. Several copies of this source share the messages of a queue, and `concurrentConsumers` processes several messages at the same time. From a topic (`destinationType` set to `topic`), it receives only the messages sent while it is connected, unless `subscriptionDurable` is true: then the broker keeps the messages sent while it is stopped, under `subscriptionName`. A durable subscription needs `clientId` unless it is shared (`subscriptionShared`, JMS 2.0), and only one connection may use a client ID at a time. With `selector`, it receives only the messages whose properties and headers match the selector. It connects with no TLS unless `brokerURL` asks for it, and logs in with `username` and `password` when they are set. When the broker cannot be reached, it starts anyway and tries again every 5 seconds. An answer is sent only when the incoming message has a `JMSReplyTo`, the queue on which its sender waits for one: the message at the end of the flow then goes back to that queue, as the reply. Headers set during the flow, such as `JMSReplyTo` or `CamelJmsDestinationName`, cannot send the answer to another queue, nor make one for a message without `JMSReplyTo`.
     required:
       - destinationName
       - brokerURL
     type: object
     properties:
       destinationType:
-        title: "Destination Type"
-        description: "The JMS destination type (queue or topic)."
+        title: "Queue or Topic"
+        description: "Whether `destinationName` is a queue (`queue`) or a topic (`topic`). A queue keeps each message until one receiver takes it; a topic hands each message to every receiver subscribed at that moment."
         type: string
         default: queue
       destinationName:
-        title: "Destination Name"
-        description: "The JMS destination name."
+        title: "Queue or Topic Name"
+        description: "The name of the queue or topic to receive the messages from."
+        example: "orders"
         type: string
       brokerURL:
         title: "Broker URL"
-        description: "The JMS URL."
+        description: "The address of the Artemis broker, as `tcp://host:port`; the usual port is 61616. Add `?sslEnabled=true` for TLS. A broker that needs a login takes it in the URL too, as `tcp://host:61616?user=app&password=secret`."
         type: string
-        example: "tcp://my-host:61616"
+        example: "tcp://localhost:61616"
+      username:
+        title: "Broker Username"
+        description: "The user name to log in to the broker with. Leave it empty for a broker that accepts clients without a login."
+        type: string
+        x-descriptors:
+        - urn:camel:group:credentials
+      password:
+        title: "Broker Password"
+        description: "The password to log in to the broker with, for the user `username`."
+        type: string
+        format: password
+        x-descriptors:
+        - urn:camel:group:credentials
+      clientId:
+        title: "Client ID"
+        description: "The JMS client ID of the connection, which names this application to the broker. A durable subscription that is not shared needs one: the broker keeps the subscription under the client ID and `subscriptionName`, so use the same client ID each time the source starts. Only one connection may use a client ID at a time: two running copies of this source need different client IDs. When it is not set, the connection has no client ID."
+        example: "orders-service"
+        type: string
+      subscriptionDurable:
+        title: "Durable Subscription"
+        description: "Whether the subscription to a topic is durable. When it is true, the broker keeps the messages sent to the topic while this source is stopped or disconnected, and delivers them when it connects again; the broker keeps the subscription, and collects messages for it, until it is removed in the broker. Set `subscriptionName` with it, and `clientId` unless `subscriptionShared` is true. When it is false, the messages sent while the source is not connected are lost. Only for a topic: true makes `destinationName` a topic, even with `destinationType` set to `queue`."
+        type: boolean
+        default: false
+      subscriptionShared:
+        title: "Shared Subscription"
+        description: "Whether the subscription to a topic is shared: the copies of this source that use the same `subscriptionName` share the messages of the topic, each message going to one of them, instead of each copy receiving every message. A shared subscription needs no `clientId`. Combine it with `subscriptionDurable` for a durable subscription that several copies share. Needs a broker that supports JMS 2.0. Only for a topic: true makes `destinationName` a topic, even with `destinationType` set to `queue`."
+        type: boolean
+        default: false
+      subscriptionName:
+        title: "Subscription Name"
+        description: "The name of the durable or shared subscription to a topic, under which the broker keeps the subscription. Use the same name each time the source starts, to receive the messages kept while it was stopped. Set it whenever `subscriptionDurable` or `subscriptionShared` is true: without it, every source takes the same default name, so two sources with the same client ID, or two shared sources, take over one another's subscription. Not used otherwise."
+        example: "orders-audit"
+        type: string
+      selector:
+        title: "Message Selector"
+        description: "A JMS message selector: the source receives only the messages that match it. It is a condition, in a syntax like the WHERE clause of SQL, on the JMS properties and headers of the message, not on its body, such as `priority > 5` or `region = 'EU' AND JMSPriority >= 7`. From a queue, the messages that do not match stay on the queue. When it is not set, the source receives every message."
+        example: "priority > 5"
+        type: string
+      concurrentConsumers:
+        title: "Concurrent Consumers"
+        description: "How many messages the source processes at the same time, each in a thread of its own. From a queue, more than one makes the source faster when each message takes a while, but the messages are then no longer processed in the order of the queue. On a topic, each consumer is a subscription of its own and receives every message, so each message is processed that many times, unless `subscriptionShared` is true; a durable subscription that is not shared takes only one consumer. When it is not set, one message at a time."
+        type: integer
+        example: 5
+      transacted:
+        title: "Transacted"
+        description: "Whether each message is received in a JMS transaction, which is committed once the rest of the flow has processed the message. When the flow fails, the transaction is rolled back and the broker delivers the message again, with the header `JMSRedelivered` true; after the number of attempts set in the broker (10 by default), the broker moves it to the dead letter queue (`DLQ` by default). When it is not set, the message is removed from the queue when it is received, even when the flow then fails."
+        type: boolean
+      acknowledgementModeName:
+        title: "Acknowledgement Mode"
+        description: "When the source acknowledges each message to the broker, which then removes it from the queue. `AUTO_ACKNOWLEDGE`: as soon as the message is received. `CLIENT_ACKNOWLEDGE`: once the rest of the flow has processed it; when the flow fails, the broker delivers it again, as with `transacted`, and moves it to the dead letter queue after the number of attempts set in the broker. `DUPS_OK_ACKNOWLEDGE`: in batches, which is faster, but the messages processed since the last batch are delivered again when the source stops without closing its connection, such as in a crash. Not used when `transacted` is true. When it is not set, `AUTO_ACKNOWLEDGE`."
+        type: string
+        enum: ["AUTO_ACKNOWLEDGE", "CLIENT_ACKNOWLEDGE", "DUPS_OK_ACKNOWLEDGE"]
+  dataTypes:
+    # No 'default:' here on purpose: the kind of JMS message decides whether the body is text, bytes
+    # or a Map. See #3117.
+    out:
+      headers:
+        JMSMessageID:
+          title: "Message ID"
+          description: "The ID the broker gave the message."
+          type: string
+        JMSDestination:
+          title: "Queue or Topic"
+          description: "The queue or topic the message was received from."
+          type: string
+        JMSTimestamp:
+          title: "Timestamp"
+          description: "When the message was sent, in milliseconds since 1970-01-01 UTC."
+          type: integer
+        JMSRedelivered:
+          title: "Redelivered"
+          description: "True when the broker delivers the message again, after an earlier delivery was not acknowledged."
+          type: boolean
   dependencies:
   - "camel:jms"
   - "camel:kamelet"
@@ -61,12 +143,37 @@ spec:
         type: "#class:org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory"
         properties:
           brokerURL: "{{brokerURL}}"
+          user: "{{?username}}"
+          password: "{{?password}}"
     from:
       uri: jms
       parameters:
         destinationType: "{{destinationType}}"
         destinationName: "{{destinationName}}"
+        subscriptionDurable: "{{subscriptionDurable}}"
+        subscriptionShared: "{{subscriptionShared}}"
+        subscriptionName: "{{?subscriptionName}}"
+        selector: "{{?selector}}"
+        clientId: "{{?clientId}}"
+        concurrentConsumers: "{{?concurrentConsumers}}"
+        transacted: "{{?transacted}}"
+        acknowledgementModeName: "{{?acknowledgementModeName}}"
         connectionFactory: "#bean:{{connectionFactoryBean}}"
       steps:
+        # camel-jms sends an answer only to the JMSReplyTo of the incoming message, chosen before the
+        # flow runs. The flow must not shape the answer either: the JMSReplyTo header goes back to the
+        # value it had, and no CamelJms* header set by the flow is left to steer how the answer is sent.
+        - setVariable:
+            name: kameletJmsReplyTo
+            expression:
+              simple:
+                expression: "${header.JMSReplyTo}"
         - to:
             uri: kamelet:sink
+        - setHeader:
+            name: JMSReplyTo
+            expression:
+              simple:
+                expression: "${variable.kameletJmsReplyTo}"
+        - removeHeaders:
+            pattern: CamelJms*

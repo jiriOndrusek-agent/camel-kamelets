@@ -27,10 +27,18 @@ metadata:
     camel.apache.org/kamelet.namespace: "GCP"
   labels:
     camel.apache.org/kamelet.type: "source"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "Google Storage Event-based Source"
-    description: Receive data from Google Pubsub reporting events related to a Google Storage bucket.
+    description: |-
+      Receives the change notifications of a Google Cloud Storage bucket from a Pub/Sub subscription, one message per change, and can download each new file.
+
+      Use it to react as soon as a file is uploaded to, changed in or deleted from a bucket, without reading the whole bucket over and over. It needs a Pub/Sub notification on the bucket, created for example with `gcloud storage buckets notifications create gs://my-bucket --topic=my-topic`, and a subscription on that topic. To read and delete the files of a bucket instead, use `google-storage-source`.
+
+      Output: by default, the body is the notification as JSON text (bytes): the metadata of the file, such as its name, size and content type. The `eventType` header says what happened (`OBJECT_FINALIZE` for a new or replaced file, `OBJECT_DELETE` for a deleted one), and the `objectId` and `bucketId` headers give the name of the file and of its bucket. With `getObject` set to true, the body of a new file in `bucketNameOrArn` is the content of the file, as bytes, with the `CamelGoogleCloudStorage...` headers of the file, such as `CamelGoogleCloudStorageContentType`; its name and its bucket are only in the `objectId` and `bucketId` headers. In both cases, the `google-storage-event-id` header identifies the change.
+
+      Good to know: every notification of the subscription comes out, also for other events and other buckets; `bucketNameOrArn` is only used to choose which new files to download. Downloading does not delete the file. A notification whose processing fails is not acknowledged, so Pub/Sub delivers it again. Cloud Storage also sends its notifications at least once, so the same change can come twice, in two Pub/Sub messages with different IDs; `google-storage-event-id` is the same in both. To process each change once, put the steps after the Kamelet in an `idempotentConsumer` step on `${header[google-storage-event-id]}`. A `MemoryIdempotentRepository` remembers the changes of one process, until it restarts; with more than one replica, use a shared repository, such as the ones of `camel-infinispan` or `camel-sql`. With `ackMode` `NONE`, the route acknowledges each notification itself, through the `CamelGooglePubsubAcknowledge` header. On a subscription with a dead-letter topic, `maxDeliveryAttempts` stops a notification that keeps failing from being processed again.
     required:
       - projectId
       - subscriptionName
@@ -39,55 +47,126 @@ spec:
     type: object
     properties:
       projectId:
-        title: Project Id
-        description: The Google Cloud Pub/Sub Project ID.
+        title: Project ID
+        description: The ID of the Google Cloud project that holds the subscription, as shown in the Google Cloud console. It is the project ID, not the project name or number.
         type: string
+        example: my-project-123
       subscriptionName:
         title: Subscription Name
-        description: The subscription name.
+        description: The name of the Pub/Sub subscription that receives the notifications of the bucket, without the `projects/.../subscriptions/` part.
         type: string
+        example: bucket-events-sub
       serviceAccountKey:
         title: Service Account Key
-        description: The service account key to use as credentials for the Pub/Sub publisher/subscriber. You must encode this value in base64.
+        description: "The JSON key of a service account that may read the subscription (and, with `getObject`, the files of the bucket), encoded in Base64: create the key in the Google Cloud console under IAM & Admin > Service Accounts > Keys, then encode the downloaded file, for example with `base64 -w0 key.json`."
         type: binary
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       synchronousPull:
         title: Synchronous Pull
-        description: Specifies to synchronously pull batches of messages.
+        description: If true, it asks Pub/Sub for notifications in batches of up to `maxMessagesPerPoll`, instead of keeping a stream open that Pub/Sub pushes them through.
         type: boolean
         default: false
       maxMessagesPerPoll:
         title: Max Messages Per Poll
-        description: The maximum number of messages to receive from the server in a single API call.
+        description: The most notifications to ask Pub/Sub for at once. Only used when `synchronousPull` is true.
         type: integer
         default: 1
       concurrentConsumers:
         title: Concurrent Consumers
-        description: The number of parallel streams to consume from the subscription.
+        description: How many notifications to receive and process in parallel, each in its own stream from the subscription.
         type: integer
         default: 1
       bucketNameOrArn:
-        title: Bucket Name Or ARN
-        description: The Google Cloud Storage bucket name or Bucket Amazon Resource Name (ARN).
+        title: Bucket Name
+        description: The name of the bucket whose new files are downloaded when `getObject` is true, without `gs://`. Notifications of other buckets come out unchanged.
         type: string
+        example: my-bucket
       getObject:
         title: Get Object in Bucket
-        description: >-
-          If `getObject` is enabled, then the file created in the Bucket is
-          retreived and returned as body, if not only the event is returned as body.
+        description: If true, the body of a notification for a new or replaced file (`OBJECT_FINALIZE`) in `bucketNameOrArn` is replaced by the content of the file. If false, the body is the notification itself.
         type: boolean
         default: false
+      ackMode:
+        title: Acknowledge Mode
+        description: "When a notification is acknowledged. `AUTO`: once it has been processed; a notification whose processing fails is given back (nack), so that Pub/Sub delivers it again. `NONE`: never by the Kamelet; the route acknowledges each notification itself, for example with the Simple expression `${header.CamelGooglePubsubAcknowledge.ack($\\{exchange})}`, or gives it back with `nack`. A notification that is not acknowledged is delivered again: with `synchronousPull`, once the acknowledgement deadline of the subscription has passed; otherwise only after an hour, for which its deadline is extended. When it is not set, it is `AUTO`."
+        type: string
+        enum: ["AUTO", "NONE"]
+      maxDeliveryAttempts:
+        title: Max Delivery Attempts
+        description: A notification that Pub/Sub has delivered this many times is given back (nack) without being processed. Pub/Sub delivers it again until the maximum of delivery attempts of the subscription is reached, and then moves it to the dead-letter topic. Pub/Sub only counts the deliveries on a subscription with a dead-letter topic; on another subscription, this option does nothing. When it is not set, the maximum of the dead-letter policy of the subscription is read when the Kamelet starts, which needs the permission `pubsub.subscriptions.get`; when it cannot be read, a warning is logged and there is no limit. Set it to 0 for no limit.
+        type: integer
+        example: 5
+  dataTypes:
+    # No 'default:' here on purpose: `getObject` decides whether the body is the notification as JSON
+    # text or the content of the file. See #3117.
+    out:
+      headers:
+        google-storage-event-id:
+          title: Event ID
+          description: "What identifies the change, the same in each copy of its notification, to skip the copies: the event type, the bucket, the name, the generation and the metageneration of the file, such as `OBJECT_FINALIZE/my-bucket/inbox/orders.csv/1763719200000000/1`. For a notification without payload (payload format `NONE`), the time of the change (`eventTime`) takes the place of the metageneration."
+          type: string
+        eventType:
+          title: Event Type
+          description: What happened to the file, such as `OBJECT_FINALIZE` for a new or replaced file, `OBJECT_DELETE` for a deleted one, or `OBJECT_METADATA_UPDATE`.
+          type: string
+        objectId:
+          title: Object Name
+          description: The name of the file in the bucket, with its folders, such as `inbox/orders.csv`.
+          type: string
+        bucketId:
+          title: Bucket Name
+          description: The name of the bucket of the file.
+          type: string
+        CamelGooglePubsubAttributes:
+          title: Attributes
+          description: All the attributes of the notification, as a Map, such as `eventType`, `objectId`, `bucketId` and `objectGeneration`.
+          type: object
+        CamelGooglePubsubMessageId:
+          title: Message ID
+          description: The ID of the Pub/Sub message of the notification.
+          type: string
+        CamelGooglePubsubDeliveryAttempt:
+          title: Delivery Attempt
+          description: How many times Pub/Sub has delivered the notification, 1 the first time. Only set on a subscription with a dead-letter topic.
+          type: integer
+        CamelGooglePubsubAcknowledge:
+          title: Acknowledge
+          description: Only with `ackMode` `NONE`. The object to acknowledge the notification with, by calling its `ack(exchange)` method, or to give it back with `nack(exchange)`.
+          type: object
   dependencies:
     - "camel:kamelet"
     - "camel:google-pubsub"
     - "camel:google-storage"
-    - "camel:jackson"
+    - "camel:jackson3"
+    - "camel:jsonpath"
   template:
     from:
-      uri: "google-pubsub://{{projectId}}:{{subscriptionName}}?concurrentConsumers={{concurrentConsumers}}&maxMessagesPerPoll={{maxMessagesPerPoll}}&serviceAccountKey=base64:{{serviceAccountKey}}&synchronousPull={{synchronousPull}}"
+      uri: "google-pubsub://{{projectId}}:{{subscriptionName}}?ackMode={{?ackMode}}&concurrentConsumers={{concurrentConsumers}}&maxDeliveryAttempts={{?maxDeliveryAttempts}}&maxMessagesPerPoll={{maxMessagesPerPoll}}&serviceAccountKey=RAW(base64:{{serviceAccountKey}})&synchronousPull={{synchronousPull}}"
       steps:
+        # What identifies the change, also in a copy of its notification: Cloud Storage sends them at least
+        # once, in a new Pub/Sub message each time. A file has one generation per version, and each change of
+        # its metadata adds one to its metageneration, which only the JSON payload has; a notification without
+        # payload has the time of the change instead.
+        - choice:
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.payloadFormat} == 'JSON_API_V1'"
+                steps:
+                  - setHeader:
+                      name: google-storage-event-id
+                      expression:
+                        simple:
+                          expression: "${header.eventType}/${header.bucketId}/${header.objectId}/${header.objectGeneration}/${jsonpath($.metageneration)}"
+            otherwise:
+              steps:
+                - setHeader:
+                    name: google-storage-event-id
+                    expression:
+                      simple:
+                        expression: "${header.eventType}/${header.bucketId}/${header.objectId}/${header.objectGeneration}/${header.eventTime}"
         - choice:
             precondition: true
             when:
@@ -116,12 +195,20 @@ spec:
                             simple:
                               expression: "${exchangeProperty.google-storage-event-type} == \"OBJECT_FINALIZE\" && ${exchangeProperty.google-storage-bucket-id} == \"{{bucketNameOrArn}}\""
                           steps:
-                            - toD:
-                                uri: google-storage
+                            # the Cloud Storage call takes the name of the object of the event, and no other header
+                            - removeHeaders:
+                                pattern: "CamelGoogleCloudStorage*"
+                            - setHeader:
+                                name: CamelGoogleCloudStorageObjectName
+                                expression:
+                                  simple:
+                                    expression: "${exchangeProperty.google-storage-object-id}"
+                            - to:
+                                uri: "google-storage:{{bucketNameOrArn}}"
                                 parameters:
-                                  bucketName: "{{bucketNameOrArn}}"
-                                  objectName: "${exchangeProperty.google-storage-object-id}"
                                   operation: getObject
-                                  serviceAccountKey: "base64:{{serviceAccountKey}}"
+                                  serviceAccountKey: "RAW(base64:{{serviceAccountKey}})"
+                            - removeHeader:
+                                name: CamelGoogleCloudStorageObjectName
         - to:
             uri: kamelet:sink

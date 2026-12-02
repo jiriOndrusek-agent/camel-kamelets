@@ -28,62 +28,108 @@ metadata:
     camel.apache.org/kamelet.namespace: "Azure"
   labels:
     camel.apache.org/kamelet.type: "source"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "Azure Storage Blob Data Lake Source"
-    description: Consume files from Azure Storage Blob Data Lake.
+    description: |-
+      Reads the files in a file system of Azure Data Lake Storage Gen2, one message per file, on every poll.
+
+      Use it to process files that land in a data lake, such as exports or reports. For plain blob containers, use `azure-storage-blob-source`, which can also delete what it reads.
+
+      Output: the body is the content of the file, as a stream of bytes, and the `Content-Type` header is `application/octet-stream`. The `CamelAzureStorageDataLakeFileName` header is the name of the file, and other headers give its size, content type, ETag and last-modified time.
+
+      Good to know: unless `deleteAfterRead` is true, it neither deletes nor moves the files, so it reads all of them again on every poll, every 500 milliseconds by default. With `deleteAfterRead`, a file is deleted once its message was handled; a file whose message failed is kept and read again at the next poll. It reads the files at the top of the file system, or of `directoryName`; the files in directories below are read only when `recursive` is true. `regex` keeps only the files whose path matches, and `fileName` reads one file. Log in as an app registration with `clientId`, `clientSecret` and `tenantId` (the default), or with an account key (`accountKey`) or a SAS token (`sasSignature`).
     required:
       - accountName
-      - clientId
-      - clientSecret
-      - tenantId
       - fileSystemName
     type: object
     properties:
       accountName:
         title: Account Name
-        description: The Azure Storage Blob Data lake account name.
+        description: The name of the storage account, an Azure Data Lake Storage Gen2 account (a storage account with hierarchical namespace), as shown in the Azure portal under Storage accounts.
         type: string
         x-descriptors:
         - urn:camel:group:credentials
+        example: mydatalake
       clientId:
-        title: Client Id
-        description: The Azure Storage Blob Data lake client Id.
+        title: Client ID
+        description: The application (client) ID of an app registration (service principal) in Microsoft Entra ID that has access to the account, from the Overview page of the app registration in the Azure portal. Required when `credentialType` is `CLIENT_SECRET`, the default.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       clientSecret:
         title: Client Secret
-        description: The Azure Storage Blob Data lake client secret.
+        description: "A client secret of the app registration, from the Azure portal: the app registration, then Certificates & secrets. Required when `credentialType` is `CLIENT_SECRET`, the default."
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       tenantId:
-        title: Tenant Id
-        description: The Azure Storage Blob Data lake tenant id.
+        title: Tenant ID
+        description: The directory (tenant) ID of the app registration, from its Overview page in the Azure portal. Required when `credentialType` is `CLIENT_SECRET`, the default.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       fileSystemName:
         title: File System Name
-        description: The Azure Storage Blob Data lake File system name.
+        description: The name of the file system (the container) in the account to read the files from.
         type: string
         x-descriptors:
         - urn:camel:group:credentials
+        example: raw-data
       delay:
         title: Delay
-        description: The number of milliseconds before the next poll of the selected blob.
+        description: How long to wait between two polls of the file system, in milliseconds.
         type: integer
         default: 500
       credentialType:
         title: Credential Type
-        description: Determines the credential strategy to adopt.
+        description: How to log in to the account. `CLIENT_SECRET`, the default, uses `clientId`, `clientSecret` and `tenantId`. `AZURE_IDENTITY` uses the Azure identity of the environment, such as the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` environment variables, a managed identity or the Azure CLI login. The other values need a credential object, such as a `DataLakeServiceClient` for `SERVICE_CLIENT_INSTANCE`, in the application.
         type: string
-        enum: ["CLIENT_SECRET", "SHARED_KEY_CREDENTIAL", "AZURE_IDENTITY", "AZURE_SAS", "SERVICE_CLIENT_INSTANCE"]
         default: "CLIENT_SECRET"
+        enum: ["CLIENT_SECRET", "SHARED_KEY_CREDENTIAL", "AZURE_IDENTITY", "AZURE_SAS", "SERVICE_CLIENT_INSTANCE"]
+      accountKey:
+        title: Account Key
+        description: "An access key of the storage account, from the Azure portal: the storage account, then Security + networking, then Access keys. Used when `credentialType` is `SHARED_KEY_CREDENTIAL`."
+        type: string
+        format: password
+        x-descriptors:
+        - urn:camel:group:credentials
+      sasSignature:
+        title: SAS Token
+        description: "A shared access signature (SAS) token that gives access to the account or the file system, such as `sv=2022-11-02&ss=b&srt=co&sp=rl&se=2026-12-31T00:00:00Z&sig=...`, without a leading `?`. Create it in the Azure portal under Shared access signature of the storage account, or under Shared access tokens of the container. It must allow listing and reading. Used when `credentialType` is `AZURE_SAS`."
+        type: string
+        format: password
+        x-descriptors:
+        - urn:camel:group:credentials
+      directoryName:
+        title: Directory Name
+        description: The directory of the file system to read the files from, such as `exports/2026`. When it is not set, the top of the file system. The `CamelAzureStorageDataLakeFileName` header is still the path of the file from the top of the file system, such as `exports/2026/sales.csv`.
+        type: string
+        example: exports/2026
+        pattern: "^[^?#]+$"
+      recursive:
+        title: Recursive
+        description: If true, also reads the files in the directories below the top of the file system, or below `directoryName`. When it is not set, only the files directly in it are read.
+        type: boolean
+      regex:
+        title: File Name Pattern
+        description: A regular expression that the path of a file, from the top of the file system, must match as a whole to be read, such as `.*\.csv` for all CSV files, or `exports/.*\.csv`. It is case-sensitive. When it is not set, all files are read.
+        type: string
+        example: ".*\\.csv"
+      fileName:
+        title: File Name
+        description: The path of one file to read, from the top of the file system, such as `exports/sales.csv`. Only this file is read, on every poll, and `directoryName`, `recursive` and `regex` are not used. When the file does not exist, each poll fails with a warning in the log.
+        type: string
+        example: exports/sales.csv
+        pattern: "^[^?#]+$"
+      deleteAfterRead:
+        title: Delete After Read
+        description: "If true, a file is deleted from the file system once its message was handled, so it is read only once. A file whose message failed is kept and read again at the next poll. When not set, the files are kept."
+        type: boolean
   dataTypes:
     out:
       default: binary
@@ -91,6 +137,10 @@ spec:
         CamelAzureStorageDataLakeFileName:
           title: Azure Storage Datalake File Name
           description: The name of the file retrieved
+          type: string
+        CamelAzureStorageDataLakeConsumedFileSystemName:
+          title: File System Name
+          description: The name of the file system the file was read from, as set in `fileSystemName`.
           type: string
         CamelAzureStorageDataLakeRawHttpHeaders:
           title: Azure Storage Data Lake Raw Http Headers
@@ -136,7 +186,7 @@ spec:
           title: Azure Storage Data Lake File Copy Id
           description: String identifier for this copy operation.
           type: string
-        amelAzureStorageDataLakeCopyProgress:
+        CamelAzureStorageDataLakeCopyProgress:
           title: Azure Storage Data Lake File Copy Progress
           description: Contains the number of bytes copied and the total bytes in the source in the last attempted Copy Blob operation where this file was the destination file.
           type: string
@@ -212,7 +262,7 @@ spec:
               type: string
             CamelCloudEventSource:
               title: CloudEvent Source
-              description: The event source. By default, the Archive Status of the file with prefix "azure.storage.datalake.".
+              description: The event source, which is the name of the file system with the prefix "azure.storage.datalake.", such as `azure.storage.datalake.reports`.
               type: string
             CamelCloudEventSubject:
               title: CloudEvent Subject
@@ -231,11 +281,18 @@ spec:
       parameters:
         accountName: "{{accountName}}"
         fileSystemName: "{{fileSystemName}}"
-        clientId: "{{clientId}}"
-        clientSecret: "RAW({{clientSecret}})"
+        clientId: "RAW({{?clientId}})"
+        clientSecret: "RAW({{?clientSecret}})"
         credentialType: "{{credentialType}}"
         delay: "{{delay}}"
-        tenantId: "{{tenantId}}"
+        tenantId: "RAW({{?tenantId}})"
+        accountKey: "RAW({{?accountKey}})"
+        sasSignature: "RAW({{?sasSignature}})"
+        path: "RAW({{?directoryName}})"
+        recursive: "{{?recursive}}"
+        regex: "RAW({{?regex}})"
+        fileName: "RAW({{?fileName}})"
+        deleteAfterRead: "{{?deleteAfterRead}}"
       steps:
         - to:
             uri: kamelet:sink

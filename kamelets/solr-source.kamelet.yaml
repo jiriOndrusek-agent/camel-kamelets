@@ -27,10 +27,18 @@ metadata:
     camel.apache.org/kamelet.namespace: "Search"
   labels:
     camel.apache.org/kamelet.type: "source"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "Solr Source"
-    description: Query for documents to Solr Collection.
+    description: |-
+      Runs the same query on a collection or core of Apache Solr at a regular interval, and sends the result of each query as one message.
+
+      Use it to watch a Solr collection on a schedule, for example to send the documents that match a query to another system. To add documents to Solr, use `solr-sink`.
+
+      Output: the body is JSON text in bytes, the answer of Solr: `responseHeader`, and under `response` the list of the documents found, each with its fields. The `Content-Type` header is `application/json`, and the `CamelSolrOperation` (`SEARCH`), `CamelSolrQueryString` (the `query`) and `CamelSolrCollection` (the `collection`) headers are set.
+
+      Good to know: every query returns all the matching documents again, not only the new ones; filter on a date in the query to get only new documents. Each query returns only the first documents found: as many as `size`, or 10 with the usual Solr settings when `size` is not set. It connects with plain HTTP by default; set `enableSSL` to true for a Solr that is reached with HTTPS, and give the certificate in `certificate` when Solr uses a self-signed certificate. The query runs on the `/select` handler of the collection, or on the one in `requestHandler`. When Solr does not answer, the query fails only after 10 minutes; set `requestTimeout` to fail sooner. A query that fails is logged, and the next one runs at the next period.
     required:
       - period
       - servers
@@ -40,41 +48,83 @@ spec:
     properties:
       period:
         title: Period between Polls
-        description: The interval between fetches to the Solr collection
+        description: How long to wait between two queries, in milliseconds. For example, 60000 is one minute.
         type: integer
         default: 10000
+        example: 60000
       collection:
         title: Collection
-        description: Solr Collection name
+        description: The name of the Solr collection, or of the core on a Solr server that does not run in SolrCloud mode, to query.
         type: string
+        example: products
       servers:
         title: Servers
-        description: Comma separated list of Solr Servers and ports
+        description: The address of the Solr server, as `host:port`, without `http://` and without the `/solr` path. The port of Solr is 8983 by default.
         type: string
+        example: "solr.example.com:8983"
       query:
         title: Query
-        description: The query to submit to Solr
+        description: The query to run, in the Solr query syntax, as given in the `q` parameter of a Solr search, such as `*:*` for every document or `status_s:new`.
         type: string
+        example: "status_s:new"
+      size:
+        title: Maximum Documents
+        description: The most documents each query returns, as the `rows` parameter of a Solr search. When it is not set, Solr decides, which is 10 with the usual Solr settings.
+        type: integer
+        example: 100
       username:
         title: Username
-        description: Username to connect to Solr.
+        description: The Solr user to log in as, with Basic authentication. Leave it out for a Solr without login.
         type: string
         x-descriptors:
         - urn:camel:group:credentials
       password:
         title: Password
-        description: Password to connect to Solr.
+        description: The password of the Solr user in `username`.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
+      enableSSL:
+        title: Enable SSL
+        description: If true, it connects with HTTPS. Leave it false for a Solr that is reached with plain HTTP.
+        type: boolean
+        default: false
+      certificate:
+        title: Certificate
+        description: The certificate of Solr, or of the certificate authority (CA) that signed it, as a PEM or DER file encoded in base64 on one line, such as the output of `base64 -w0 solr.crt` (`base64 -i solr.crt` on macOS). Needed when Solr uses a self-signed certificate, or one that Java does not trust. When it is not set, the certificates that Java trusts are used. Only used when `enableSSL` is true.
+        type: string
+      requestHandler:
+        title: Request Handler
+        description: The path of the search handler of the collection that runs the query, such as `/query` or `/newOrders`, a handler defined in the configuration of the collection, for example with its own defaults or filters. When it is not set, `/select` is used.
+        type: string
+        pattern: "^/[A-Za-z0-9_./-]+$"
+        example: "/query"
+      connectionTimeout:
+        title: Connection Timeout
+        description: How long to wait for the connection to Solr, in milliseconds. When it is not set, it is 60000, which is one minute.
+        type: integer
+        example: 5000
+      requestTimeout:
+        title: Request Timeout
+        description: How long to wait for the answer of Solr to each query, in milliseconds. When Solr has not answered in time, the query fails, the error is logged, and the next query runs at the next period. When it is not set, it is 600000, which is 10 minutes.
+        type: integer
+        example: 30000
   types:
-    in:
+    out:
       mediaType: application/json
+  dataTypes:
+    out:
+      default: json
+      types:
+        json:
+          format: "application-json"
+          description: "The answer of Solr as a JSON object, as JSON text in bytes."
+          mediaType: application/json
   dependencies:
   - "camel:solr"
   - "camel:timer"
-  - "camel:jackson"
+  - "camel:jackson3"
   - "camel:kamelet"
   template:
     from:
@@ -87,7 +137,7 @@ spec:
             name: CamelSolrOperation
             expression:
               constant:
-                expression: QUERY
+                expression: SEARCH
         - setHeader:
             name: CamelSolrQueryString
             expression:
@@ -101,6 +151,9 @@ spec:
         - removeHeader:
             name: content-type
         - to:
-            uri: "solr:{{servers}}/solr/?password=RAW({{?password}})&username=RAW({{?username}})"
+            uri: "solr:{{servers}}/solr/?password=RAW({{?password}})&username=RAW({{?username}})&enableSSL={{enableSSL}}&certificatePath=RAW(base64:{{?certificate}})&size={{?size}}&requestHandler={{?requestHandler}}&connectionTimeout={{?connectionTimeout}}&requestTimeout={{?requestTimeout}}"
+        - marshal:
+            json:
+              library: Jackson
         - to:
             uri: kamelet:sink

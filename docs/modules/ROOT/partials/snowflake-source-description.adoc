@@ -2,45 +2,103 @@
 
 === Authentication methods
 
-This Kamelet connects to Snowflake using:
+This Kamelet logs in to Snowflake as the Snowflake user `username`, either with `password` or with a key pair. A Snowflake user of type SERVICE, meant for applications, cannot log in with a password, and Snowflake is phasing out sign-in with a password alone for the other users too, so use a key pair for an integration. When a key is set, the password is not used.
 
-- Database-specific connection credentials
-- Username and password authentication
-- Connection URL/string configuration
+- `privateKey` is the private key file in PEM format, encoded in base64 on a single line, such as the output of `base64 -w0 rsa_key.p8`.
+- `privateKeyFile` is instead the path of that file, such as a Kubernetes Secret mounted as a file. Set one of `privateKey` and `privateKeyFile`, not both.
+- `privateKeyPassphrase` is the passphrase of the key, when it is encrypted.
+
+Snowflake's guide to https://docs.snowflake.com/en/user-guide/key-pair-auth[key-pair authentication] shows how to make the key pair, such as with `openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out rsa_key.p8 -nocrypt`, and how to set the public key on the user with `ALTER USER ... SET RSA_PUBLIC_KEY`.
 
 === Output format
 
-The Kamelet monitors Snowflake for changes and produces the data in JSON format.
+The Kamelet runs `query` again every `delay` milliseconds, and sends each row it returns as a message: a JSON object with the column names as keys. Without `consumedQuery`, the same rows are read again on every run.
 
 === Configuration
 
 The Kamelet requires database connection parameters:
 
-- Database connection URL/server information
-- Username and password for authentication
-- Query or monitoring configuration
+- `instanceUrl`: the host name of your Snowflake account, such as `myorg-myaccount.snowflakecomputing.com`
+- `databaseName` (optional): the Snowflake database that holds the tables
+- `schema`, `warehouse` and `role` (optional): the schema of `databaseName` that holds the tables, the virtual warehouse that runs the queries, and the role to run them as. See below.
+- `username`: the Snowflake user to log in as, with `password`, or with a key pair in `privateKey` or `privateKeyFile`
+- `query`: the SQL query to run, such as `SELECT * FROM accounts WHERE processed = false`
+- `consumedQuery` (optional): an SQL statement run for each row once it is sent, to mark the row as read or delete it, such as `UPDATE accounts SET processed = true WHERE id = :#id`
 
 === Usage example
 
-```yaml
-apiVersion: camel.apache.org/v1alpha1
-kind: KameletBinding
-metadata:
-  name: snowflake-source-binding
-spec:
-  source:
-    ref:
-      kind: Kamelet
-      apiVersion: camel.apache.org/v1alpha1
-      name: snowflake-source
-    properties:
-      serverName: "database-server"
-      username: "{{username}}"
-      password: "{{password}}"
-      databaseName: "mydb"
-  sink:
-    ref:
-      kind: Service
-      apiVersion: v1
-      name: my-service
-```
+The route below logs each account that is not processed yet, and marks it as processed.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:snowflake-source"
+      parameters:
+        instanceUrl: "myorg-myaccount.snowflakecomputing.com"
+        username: "dbuser"
+        password: "dbpass"
+        databaseName: "SHOP"
+        query: "SELECT * FROM accounts WHERE processed = false"
+        consumedQuery: "UPDATE accounts SET processed = true WHERE id = :#id"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Warehouse, Schema and Role
+
+The Kamelet sends these with each login, so the session starts with them:
+
+- `warehouse`: the virtual warehouse that runs the queries, such as `COMPUTE_WH`.
+- `schema`: the schema of `databaseName` that holds the tables, such as `SALES`.
+- `role`: the role to run the queries as. It must be granted to the user.
+
+When one is not set, the default of the user applies, as set with `ALTER USER ... SET DEFAULT_WAREHOUSE`,
+`DEFAULT_NAMESPACE` or `DEFAULT_ROLE`. A user with no default warehouse needs `warehouse` for a query that reads a table.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:snowflake-source"
+      parameters:
+        instanceUrl: "myorg-myaccount.snowflakecomputing.com"
+        username: "ORDERS_SERVICE"
+        privateKeyFile: "/etc/snowflake/rsa_key.p8"
+        databaseName: "SHOP"
+        schema: "SALES"
+        warehouse: "REPORTING_WH"
+        role: "ORDERS_READER"
+        query: "SELECT * FROM accounts WHERE processed = false"
+        consumedQuery: "UPDATE accounts SET processed = true WHERE id = :#id"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Connections
+
+The Kamelet keeps no connection to Snowflake open between polls: each poll logs in again, and starts a new session.
+
+=== Example with a Key Pair
+
+The same route, logged in with a key pair. The key file comes from a Kubernetes Secret mounted at `/etc/snowflake`, and the passphrase of the key from a property.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:snowflake-source"
+      parameters:
+        instanceUrl: "myorg-myaccount.snowflakecomputing.com"
+        username: "ORDERS_SERVICE"
+        privateKeyFile: "/etc/snowflake/rsa_key.p8"
+        privateKeyPassphrase: "{{snowflake.key.passphrase}}"
+        databaseName: "SHOP"
+        query: "SELECT * FROM accounts WHERE processed = false"
+        consumedQuery: "UPDATE accounts SET processed = true WHERE id = :#id"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----

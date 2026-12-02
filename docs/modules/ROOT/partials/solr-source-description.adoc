@@ -1,43 +1,64 @@
 == Solr Source Kamelet Description
 
-=== Authentication methods
+=== Connection and authentication
 
-This Kamelet connects to Solr using appropriate authentication mechanisms:
+This Kamelet connects to Solr over plain HTTP by default. For a Solr that is reached with HTTPS, set `enableSSL` to true. When Solr uses a self-signed certificate, or one that Java does not trust, give the certificate of Solr, or of the certificate authority that signed it, in `certificate`, encoded in base64 on one line, for example with `base64 -w0 solr.crt`.
 
-- Service-specific authentication methods
-- API keys, tokens, or credential-based authentication
-- Connection configuration
+For a Solr with Basic authentication, set the `username` and `password` properties; leave them out for a Solr without login.
 
 === Output format
 
-The Kamelet consumes data from Solr and produces the data in JSON format.
+The Kamelet runs the configured query at every `period`, and produces one message per query: the answer of Solr as JSON text, with the documents found under `response`. Every query returns all the matching documents again, not only the new ones, but at most `size` of them, or 10 with the usual Solr settings when `size` is not set.
 
 === Configuration
 
-The Kamelet requires connection parameters specific to Solr:
+The Kamelet requires the following properties:
 
-- Service connection details
-- Authentication credentials
-- Query or consumption parameters
+- `servers`: the Solr server, as `host:port`
+- `collection`: the collection, or the core, to query
+- `query`: the query, in the Solr query syntax, such as `status_s:new`
+- `period`: the time between two queries, in milliseconds
+
+Optional properties include `size` (the most documents each query returns), `requestHandler` (the search handler that runs the query), `connectionTimeout` and `requestTimeout`, `enableSSL` and `certificate` (HTTPS), and `username` and `password` (Basic authentication).
+
+=== Request handler and timeouts
+
+The query runs on the `/select` handler of the collection. To run it on another search handler, defined in the configuration of the collection, for example with its own defaults or filters, give its path in `requestHandler`, such as `/query`.
+
+When Solr does not answer, the query fails only after 10 minutes. `requestTimeout` is how long to wait for the answer of Solr to each query, and `connectionTimeout` how long to wait for the connection, both in milliseconds. A query that fails is logged, and the next one runs at the next period.
 
 === Usage example
 
-```yaml
-apiVersion: camel.apache.org/v1alpha1
-kind: KameletBinding
-metadata:
-  name: solr-source-binding
-spec:
-  source:
-    ref:
-      kind: Kamelet
-      apiVersion: camel.apache.org/v1alpha1
-      name: solr-source
-    properties:
-      # Add service-specific properties here
-  sink:
-    ref:
-      kind: Service
-      apiVersion: v1
-      name: my-service
-```
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:solr-source"
+      parameters:
+        servers: "solr.example.com:8983"
+        collection: "products"
+        query: "status_s:new"
+        period: 60000
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Example with more than 10 documents and a timeout
+
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:solr-source"
+      parameters:
+        servers: "solr.example.com:8983"
+        collection: "orders"
+        query: "status_s:new"
+        period: 60000
+        size: 500
+        requestTimeout: 30000
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----

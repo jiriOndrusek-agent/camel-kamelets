@@ -28,10 +28,20 @@ metadata:
     camel.apache.org/kamelet.namespace: "IBM"
   labels:
     camel.apache.org/kamelet.type: "sink"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "IBM Cloud Object Storage Sink"
-    description: Upload data to an IBM Cloud Object Storage Bucket.
+    description: |-
+      Uploads each message as a file (object) to a bucket in IBM Cloud Object Storage.
+
+      Use it to store data for later use or for other systems, such as exported reports, archived events or files received from another system. To read the files of a bucket, use `ibm-cos-source`.
+
+      Input: the body is the content of the file, as text, bytes, a stream or a file. Text is turned into bytes before the upload, and the `Content-Type` header is set to `application/octet-stream`. A file is passed on as it is, and so is a stream, unless stream caching is turned off. Turn structured data such as a Map into JSON text first, for example with `json-serialize-action`. The name of the file (its key) is `keyName` when it is set, or then a `CamelIBMCOSKey` header; otherwise the optional `file` header (or `ce-file`), with its folders, such as `reports/2024-06-01.csv`; otherwise a generated unique name.
+
+      Output: the body is the content of the file, as bytes when it was text, and the `Content-Type` header is `application/octet-stream`. The `CamelIBMCOSETag` header holds the ETag of the uploaded file.
+
+      Good to know: a file with the same name is overwritten. With `deleteAfterWrite` set to true, a body that is a local file, such as the file of `file-watch-source`, is deleted from the local disk once it has been uploaded. The bucket must exist, unless `autoCreateBucket` is true. It logs in with an IBM Cloud API key. Headers that start with `CamelIBMCOS`, except `CamelIBMCOSKey`, are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - bucketName
       - apiKey
@@ -41,55 +51,85 @@ spec:
     properties:
       bucketName:
         title: Bucket Name
-        description: The IBM COS Bucket name.
+        description: The name of the bucket to upload the files to.
         type: string
+        example: my-bucket
       apiKey:
         title: API Key
-        description: IBM Cloud API Key for authentication.
+        description: An IBM Cloud API key that may write to the bucket. Create it in the IBM Cloud console under Manage > Access (IAM) > API keys, or use the `apikey` of a service credential of the Cloud Object Storage instance.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       serviceInstanceId:
         title: Service Instance ID
-        description: IBM COS Service Instance ID (CRN).
+        description: The CRN (Cloud Resource Name) of the Cloud Object Storage instance, shown in the details of the instance in the IBM Cloud console. It starts with `crn:v1:bluemix:public:cloud-object-storage:`.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       endpointUrl:
         title: Endpoint URL
-        description: IBM COS Endpoint URL (e.g., https://s3.us-south.cloud-object-storage.appdomain.cloud).
+        description: The address of Cloud Object Storage for the region of the bucket, starting with `https://`, as listed under Endpoints in the Cloud Object Storage instance.
         type: string
         example: "https://s3.us-south.cloud-object-storage.appdomain.cloud"
-      location:
-        title: Location
-        description: IBM COS Location/Region (e.g., us-south, eu-gb).
+      region:
+        title: Region
+        description: The region of the bucket, such as `us-south` or `eu-gb`. It is information only, shown with the services the integration calls; the region used is the one of `endpointUrl`.
         type: string
         example: "us-south"
       autoCreateBucket:
         title: Autocreate Bucket
-        description: Specifies to automatically create the IBM COS bucket.
+        description: If true, the bucket is created when it does not exist yet.
         type: boolean
         default: false
       keyName:
         title: Key Name
-        description: The key name for saving an element in the bucket.
+        description: The name of the file in the bucket, the same for every message, so each message overwrites the previous file. When it is set, a `CamelIBMCOSKey` header on the message, as `ibm-cos-source` sets, is used instead of it. When it is not set, the name comes from the `file` or `ce-file` header, or is generated, and a `CamelIBMCOSKey` header is ignored.
         type: string
+        example: reports/latest.csv
+      deleteAfterWrite:
+        title: Delete Local File
+        description: If true and the body is a local file, such as the file of `file-watch-source`, the file is deleted from the local disk once it has been uploaded. A body that is not a file, such as text or bytes, is uploaded and nothing is deleted. A reader that moves the file itself after the upload, such as the Camel file component by default, then logs a warning that it cannot move the file. When it is not set, it is false.
+        type: boolean
       multiPartUpload:
         title: Multi-Part Upload
-        description: Use multi-part upload for large files.
+        description: If true, a file larger than `partSize` is uploaded in several parts, which suits large files.
         type: boolean
         default: false
       partSize:
         title: Part Size
-        description: Part size for multi-part uploads (default 25MB).
+        description: The size of each part of a multi-part upload, in bytes. For example, 26214400 is 25 MB. Only used when `multiPartUpload` is true.
         type: integer
         default: 26214400
       storageClass:
         title: Storage Class
-        description: The storage class to use when storing objects (e.g., STANDARD, VAULT, COLD, FLEX).
+        description: The storage class to store the files with, such as `STANDARD`, `VAULT`, `COLD` or `FLEX`.
         type: string
+        example: STANDARD
+  dataTypes:
+    in:
+      default: binary
+      types:
+        binary:
+          format: "application-octet-stream"
+          description: "The content of the file, as bytes. A file, and a stream while stream caching is on, are passed on as they are."
+          mediaType: application/octet-stream
+      headers:
+        file:
+          title: File Name
+          description: The name of the file in the bucket, with its folders, such as `reports/2024-06-01.csv`. Not used when `keyName` is set.
+          type: string
+        ce-file:
+          title: File Name
+          description: The name of the file in the bucket, as a CloudEvents extension. Used when neither `keyName` nor `file` is set.
+          type: string
+    out:
+      headers:
+        CamelIBMCOSETag:
+          title: ETag
+          description: The ETag of the uploaded file.
+          type: string
   dependencies:
     - "camel:ibm-cos"
     - "camel:kamelet"
@@ -97,6 +137,9 @@ spec:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelIBMCOS*
+            excludePattern: CamelIBMCOSKey
         - choice:
             precondition: true
             when:
@@ -137,9 +180,10 @@ spec:
               bucketName: "{{bucketName}}"
               apiKey: "RAW({{apiKey}})"
               autoCreateBucket: "{{autoCreateBucket}}"
+              deleteAfterWrite: "{{?deleteAfterWrite}}"
               endpointUrl: "{{endpointUrl}}"
               keyName: "{{?keyName}}"
-              location: "{{?location}}"
+              location: "{{?region}}"
               multiPartUpload: "{{multiPartUpload}}"
               partSize: "{{partSize}}"
               serviceInstanceId: "RAW({{serviceInstanceId}})"

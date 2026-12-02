@@ -17,7 +17,7 @@
 
 name: counter-source-route-test
 actions:
-  # Run the counter-source -> log-sink Pipe via Camel JBang
+  # Run the counter-source -> log-sink route with the Camel CLI
   - camel:
       cli:
         run:
@@ -31,3 +31,10 @@ actions:
         verify:
           integration: "counter-source-route"
           logMessage: "777777"
+
+  # The number arrives as text
+  - camel:
+      cli:
+        verify:
+          integration: "counter-source-route"
+          logMessage: "counter-source X-Body-Type=java.lang.String X-Content-Type=ct=text/plain"

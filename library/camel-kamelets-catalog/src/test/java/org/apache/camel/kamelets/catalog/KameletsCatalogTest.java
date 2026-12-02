@@ -56,7 +56,7 @@ public class KameletsCatalogTest {
     @Test
     void testGetKameletsDefinition() throws Exception {
         Definition props = catalog.getKameletDefinition("aws-sqs-source");
-        assertEquals(21, props.getProperties().keySet().size());
+        assertEquals(29, props.getProperties().keySet().size());
         assertTrue(props.getProperties().containsKey("queueNameOrArn"));
         assertTrue(props.getProperties().containsKey("deleteAfterRead"));
         assertTrue(props.getProperties().containsKey("accessKey"));
@@ -73,7 +73,12 @@ public class KameletsCatalogTest {
         assertTrue(props.getProperties().containsKey("greedy"));
         assertTrue(props.getProperties().containsKey("maxMessagesPerPoll"));
         assertTrue(props.getProperties().containsKey("waitTimeSeconds"));
+        assertTrue(props.getProperties().containsKey("messageAttributeNames"));
+        assertTrue(props.getProperties().containsKey("attributeNames"));
         assertTrue(props.getProperties().containsKey("visibilityTimeout"));
+        assertTrue(props.getProperties().containsKey("concurrentConsumers"));
+        assertTrue(props.getProperties().containsKey("extendMessageVisibility"));
+        assertTrue(props.getProperties().containsKey("queueOwnerAWSAccountId"));
     }
 
     @Test
@@ -88,6 +93,26 @@ public class KameletsCatalogTest {
     void testGetKameletsDefinitionNotExists() throws Exception {
         Definition props = catalog.getKameletDefinition("word");
         assertNull(props);
+    }
+
+    @Test
+    void testGetKameletSummary() throws Exception {
+        assertEquals("Sends the same fixed message again and again at a regular interval, such as once every second.",
+                catalog.getKameletSummary("timer-source"));
+        assertNull(catalog.getKameletSummary("word"));
+    }
+
+    @Test
+    void testSummary() throws Exception {
+        assertEquals("One line.", KameletsCatalog.summary("One line."));
+        assertEquals("The first paragraph.", KameletsCatalog.summary("The first paragraph.\n\nThe second.\n\nThe third."));
+        // a blank line made of spaces, and Windows line ends
+        assertEquals("The first.", KameletsCatalog.summary("The first.\r\n  \r\nThe second."));
+        // a first paragraph wrapped over several lines is put on one line
+        assertEquals("A sentence wrapped over two lines.",
+                KameletsCatalog.summary("  A sentence wrapped\n   over two lines.\n\nThe rest."));
+        assertNull(KameletsCatalog.summary(null));
+        assertNull(KameletsCatalog.summary(" \n "));
     }
 
     @Test
@@ -155,7 +180,7 @@ public class KameletsCatalogTest {
         assertEquals(2, deps.size());
         deps = catalog.getKameletDependencies("cassandra-sink");
         assertEquals(3, deps.size());
-        assertEquals("camel:jackson", deps.get(0));
+        assertEquals("camel:jackson3", deps.get(0));
     }
 
     @Test
@@ -178,124 +203,107 @@ public class KameletsCatalogTest {
     @Test
     void testSupportedHeaders() throws Exception {
         verifyHeaders("aws-s3-source", 4);
-        verifyHeaders("aws-s3-sink", 51);
+        verifyHeaders("aws-s3-sink", 2);
         verifyHeaders("aws-cloudtrail-source", 4);
         verifyHeaders("aws-redshift-source", 0);
         verifyHeaders("aws-not-exists", 0);
         verifyHeaders("azure-eventhubs-sink", 2);
         verifyHeaders("azure-functions-sink", 8);
-        verifyHeaders("azure-servicebus-source", 21);
-        verifyHeaders("azure-storage-blob-source", 8);
-        verifyHeaders("azure-storage-blob-sink", 46);
-        verifyHeaders("azure-storage-blob-changefeed-source", 39);
-        verifyHeaders("azure-storage-datalake-source", 26);
-        verifyHeaders("azure-storage-datalake-sink", 37);
-        verifyHeaders("azure-storage-queue-source", 6);
-        verifyHeaders("azure-storage-queue-sink", 16);
+        verifyHeaders("azure-servicebus-source", 11);
+        verifyHeaders("azure-storage-blob-source", 9);
+        verifyHeaders("azure-storage-blob-sink", 2);
+        verifyHeaders("azure-storage-datalake-source", 27);
+        verifyHeaders("azure-storage-datalake-sink", 2);
+        verifyHeaders("azure-storage-queue-source", 7);
+        verifyHeaders("azure-storage-queue-sink", 2);
         verifyHeaders("cassandra-sink", 1);
-        verifyHeaders("cassandra-source", 1);
-        verifyHeaders("couchbase-sink", 2);
-        verifyHeaders("dropbox-source", 0);
-        verifyHeaders("dropbox-source", 0);
-        verifyHeaders("elasticsearch-index-sink", 10);
-        verifyHeaders("elasticsearch-search-source", 10);
-        verifyHeaders("exec-sink", 0);
+        verifyHeaders("couchbase-sink", 1);
+        verifyHeaders("elasticsearch-index-sink", 4);
+        verifyHeaders("exec-sink", 2);
         verifyHeaders("fhir-source", 0);
-        verifyHeaders("file-watch-source", 10);
-        verifyHeaders("ftp-source", 15);
-        verifyHeaders("ftp-sink", 6);
-        verifyHeaders("ftps-source", 15);
-        verifyHeaders("ftps-sink", 6);
-        verifyHeaders("github-commit-source", 7);
-        verifyHeaders("github-event-source", 7);
-        verifyHeaders("github-pullrequest-comment-source", 7);
-        verifyHeaders("github-pullrequest-source", 7);
+        verifyHeaders("file-watch-source", 3);
+        verifyHeaders("ftp-source", 4);
+        verifyHeaders("ftp-sink", 4);
+        verifyHeaders("ftps-source", 4);
+        verifyHeaders("ftps-sink", 4);
+        verifyHeaders("github-commit-source", 4);
+        verifyHeaders("github-event-source", 1);
+        verifyHeaders("github-pullrequest-comment-source", 1);
+        verifyHeaders("github-pullrequest-source", 2);
         verifyHeaders("github-tag-source", 7);
         verifyHeaders("google-bigquery-sink", 4);
-        verifyHeaders("google-calendar-source", 1);
-        verifyHeaders("google-functions-sink", 5);
+        verifyHeaders("google-calendar-source", 2);
         verifyHeaders("google-mail-source", 6);
-        verifyHeaders("google-pubsub-sink", 3);
+        verifyHeaders("google-pubsub-sink", 2);
         verifyHeaders("google-pubsub-source", 6);
         verifyHeaders("google-sheets-source", 5);
         verifyHeaders("google-storage-source", 4);
-        verifyHeaders("google-storage-sink", 15);
-        verifyHeaders("http-source", 5);
+        verifyHeaders("google-storage-sink", 3);
+        verifyHeaders("http-source", 2);
         verifyHeaders("http-sink", 14);
-        verifyHeaders("http-secured-source", 5);
-        verifyHeaders("http-secured-sink", 14);
-        verifyHeaders("infinispan-source", 6);
-        verifyHeaders("infinispan-sink", 14);
-        verifyHeaders("jira-add-comment-sink", 17);
-        verifyHeaders("jira-add-issue-sink", 17);
+        verifyHeaders("infinispan-source", 4);
+        verifyHeaders("infinispan-sink", 2);
+        verifyHeaders("jira-add-comment-sink", 1);
+        verifyHeaders("jira-add-issue-sink", 6);
         verifyHeaders("jira-source", 3);
         verifyHeaders("jira-oauth-source", 3);
-        verifyHeaders("jms-amqp-10-source", 15);
+        verifyHeaders("jms-amqp-10-source", 4);
         verifyHeaders("jms-amqp-10-sink", 18);
-        verifyHeaders("jms-apache-artemis-source", 15);
+        verifyHeaders("jms-apache-activemq-source", 4);
+        verifyHeaders("jms-apache-activemq-sink", 18);
+        verifyHeaders("jms-apache-artemis-source", 4);
         verifyHeaders("jms-apache-artemis-sink", 18);
-        verifyHeaders("jms-ibm-mq-source", 15);
+        verifyHeaders("jms-ibm-mq-source", 4);
         verifyHeaders("jms-ibm-mq-sink", 18);
-        verifyHeaders("kafka-source", 9);
+        verifyHeaders("kafka-source", 10);
         verifyHeaders("kafka-sink", 5);
-        verifyHeaders("kubernetes-namespaces-source", 2);
-        verifyHeaders("kubernetes-nodes-source", 2);
-        verifyHeaders("kubernetes-pods-source", 2);
         verifyHeaders("log-sink", 0);
         verifyHeaders("mail-source", 0);
-        verifyHeaders("mail-sink", 8);
-        verifyHeaders("mariadb-source", 0);
-        verifyHeaders("mariadb-sink", 9);
-        verifyHeaders("minio-source", 15);
-        verifyHeaders("minio-sink", 23);
+        verifyHeaders("mail-sink", 6);
+        verifyHeaders("mariadb-source", 1);
+        verifyHeaders("mariadb-sink", 2);
         verifyHeaders("mongodb-changes-stream-source", 3);
-        verifyHeaders("mongodb-sink", 12);
+        verifyHeaders("mongodb-sink", 3);
         verifyHeaders("mongodb-source", 3);
-        verifyHeaders("mqtt-sink", 3);
-        verifyHeaders("mqtt-source", 2);
-        verifyHeaders("mqtt5-sink", 3);
-        verifyHeaders("mqtt5-source", 2);
-        verifyHeaders("mysql-sink", 9);
-        verifyHeaders("mysql-source", 0);
+        verifyHeaders("mqtt5-sink", 4);
+        verifyHeaders("mqtt5-source", 3);
+        verifyHeaders("mysql-sink", 2);
+        verifyHeaders("mysql-source", 1);
         verifyHeaders("nats-sink", 5);
-        verifyHeaders("nats-source", 9);
-        verifyHeaders("oracle-database-sink", 9);
-        verifyHeaders("oracle-database-source", 0);
-        verifyHeaders("postgresql-sink", 9);
-        verifyHeaders("postgresql-source", 0);
-        verifyHeaders("pulsar-sink", 6);
-        verifyHeaders("pulsar-source", 11);
-        verifyHeaders("redis-sink", 29);
-        verifyHeaders("redis-source", 28);
+        verifyHeaders("nats-source", 2);
+        verifyHeaders("oracle-database-sink", 2);
+        verifyHeaders("oracle-database-source", 1);
+        verifyHeaders("postgresql-sink", 2);
+        verifyHeaders("postgresql-source", 1);
+        verifyHeaders("pulsar-sink", 3);
+        verifyHeaders("pulsar-source", 5);
+        verifyHeaders("redis-sink", 4);
+        verifyHeaders("redis-source", 2);
         verifyHeaders("rest-openapi-sink", 0);
         verifyHeaders("salesforce-create-sink", 1);
         verifyHeaders("salesforce-delete-sink", 1);
         verifyHeaders("salesforce-update-sink", 1);
         verifyHeaders("salesforce-composite-upsert-sink", 1);
-        verifyHeaders("salesforce-source", 22);
-        verifyHeaders("scp-sink", 0);
-        verifyHeaders("sftp-sink", 6);
-        verifyHeaders("sftp-source", 15);
+        verifyHeaders("salesforce-source", 4);
+        verifyHeaders("scp-sink", 1);
+        verifyHeaders("sftp-sink", 4);
+        verifyHeaders("sftp-source", 4);
         verifyHeaders("slack-sink", 0);
         // Declares five CloudEvent headers under spec.dataTypes.out.types.cloudevents.headers,
         // so it reports those rather than falling back to the camel-slack component.
         verifyHeaders("slack-source", 5);
         verifyHeaders("azure-cosmosdb-source", 5);
         verifyHeaders("google-sheets-sink", 5);
-        verifyHeaders("aws-ddb-sink", 2);
+        verifyHeaders("aws-ddb-sink", 3);
         verifyHeaders("splunk-hec-sink", 1);
-        verifyHeaders("sqlserver-sink", 9);
-        verifyHeaders("sqlserver-source", 0);
-        verifyHeaders("ssh-sink", 4);
-        verifyHeaders("ssh-source", 4);
-        verifyHeaders("telegram-sink", 6);
-        verifyHeaders("telegram-source", 5);
-        verifyHeaders("timer-source", 2);
-        verifyHeaders("twitter-directmessage-source", 2);
-        verifyHeaders("twitter-timeline-source", 1);
-        verifyHeaders("twitter-search-source", 7);
-        verifyHeaders("webhook-source", 0);
-        verifyHeaders("wttrin-source", 5);
+        verifyHeaders("sqlserver-sink", 2);
+        verifyHeaders("sqlserver-source", 1);
+        verifyHeaders("ssh-sink", 2);
+        verifyHeaders("ssh-source", 2);
+        verifyHeaders("telegram-sink", 5);
+        verifyHeaders("telegram-source", 2);
+        verifyHeaders("timer-source", 1);
+        verifyHeaders("webhook-source", 3);
     }
 
     void verifyHeaders(String name, int expected) {
@@ -362,7 +370,12 @@ public class KameletsCatalogTest {
         assertTrue(dataTypes.size() == 1);
         assertNotNull(dataTypes.get("out").getTypes().get("binary"));
         assertNotNull(dataTypes.get("out").getTypes().get("cloudevents"));
+        // a Kamelet with nothing to transform still declares its own side, empty (#3250)
         dataTypes = catalog.getDataTypes("splunk-hec-sink");
-        assertNull(dataTypes);
+        assertEquals(1, dataTypes.size());
+        assertNull(dataTypes.get("in").get_default());
+        assertTrue(dataTypes.get("in").getHeaders().isEmpty());
+        assertNull(dataTypes.get("in").getTypes());
+        assertNull(catalog.getDataTypes("not-known"));
     }
 }

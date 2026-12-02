@@ -28,10 +28,18 @@ metadata:
     camel.apache.org/kamelet.namespace: "Azure"
   labels:
     camel.apache.org/kamelet.type: "source"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "Azure CosmosDB Source"
-    description: Consume Changes from a CosmosDB instance.
+    description: |-
+      Receives the items created or changed in a container of Azure Cosmos DB, through its change feed, as a JSON array per batch.
+
+      Use it to react to new or updated documents, for example to copy them to a search index, a cache or Kafka. To create items, use `azure-cosmosdb-sink`.
+
+      Output: the body is a JSON array of the items of one batch, as JSON text in bytes, each item with the fields that Cosmos DB adds, such as `_etag`. The `Content-Type` header is `application/json`.
+
+      Good to know: it reads only the changes made after it first starts, unless `startFromBeginning` is true, and it does not see deleted items. It keeps its position in a lease container, `camel-lease` in the database `databaseName` unless set otherwise, which must exist unless `createLeaseContainerIfNotExists` is true. Two integrations that read the same container with the same lease container share one position, and each change goes to only one of them, unless each has its own `leasePrefix`. It checks for new changes every 5 seconds unless `feedPollDelay` is set. Set `hostName` so that after a crash, the integration continues at once instead of after up to a minute.
     required:
       - databaseName
       - containerName
@@ -40,47 +48,77 @@ spec:
     properties:
       databaseName:
         title: Database Name
-        description: The Azure Cosmos database name.
+        description: The name of the database in the Azure Cosmos DB account.
         type: string
+        example: shop
       containerName:
         title: Container Name
-        description: The Azure Cosmos container name.
+        description: The name of the container in the database to receive the changes of.
         type: string
+        example: orders
       accountKey:
         title: Account Key
-        description: The Azure Cosmos account Key.
+        description: "The primary or secondary key of the Azure Cosmos DB account, from the Azure portal: the account, then Settings, Keys. Used when `credentialType` is `SHARED_ACCOUNT_KEY`, the default."
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       leaseDatabaseName:
         title: Lease Database Name
-        description: Sets the lease container which acts as a state storage and coordinates processing the change feed across multiple workers.
+        description: The name of the database of the lease container. When it is not set, the lease container is in `databaseName`.
         type: string
+        example: shop
       leaseContainerName:
         title: Lease Container Name
-        description: Sets the lease database where the `leaseContainerName` is stored.
+        description: The name of the container where the source keeps its leases, which record how far it has read the change feed. When it is not set, `camel-lease`.
         type: string
+        example: camel-lease
       createLeaseDatabaseIfNotExists:
         title: Autocreate Lease Database
-        description: Sets if the component should create Cosmos lease database for the consumer automatically in case it doesn’t exist in Cosmos account. 
+        description: If true, the lease database is created when it does not exist. If false, a missing lease database stops the source from starting.
         type: boolean
         default: false
       createLeaseContainerIfNotExists:
         title: Autocreate Lease Container
-        description: Sets if the component should create Cosmos lease container for the consumer automatically in case it doesn’t exist in Cosmos database. 
+        description: If true, the lease container is created when it does not exist. If false, a missing lease container stops the source from starting.
         type: boolean
         default: false
       databaseEndpoint:
         title: Database Endpoint
-        description: Sets the Azure Cosmos database endpoint the component will connect to.
+        description: The address of the Azure Cosmos DB account, shown as URI on the Overview page of the account in the Azure portal.
         type: string
+        example: https://my-account.documents.azure.com:443/
       credentialType:
         title: Credential Type
-        description: Determines the credential strategy to adopt.
+        description: How to log in to Azure Cosmos DB. `SHARED_ACCOUNT_KEY`, the default, uses `accountKey`. `AZURE_IDENTITY` uses the Azure identity of the environment, such as the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` environment variables, a managed identity or the Azure CLI login.
         type: string
-        enum: ["SHARED_ACCOUNT_KEY", "AZURE_IDENTITY"]
         default: "SHARED_ACCOUNT_KEY"
+        enum: ["SHARED_ACCOUNT_KEY", "AZURE_IDENTITY"]
+      hostName:
+        title: Host Name
+        description: A name for this running copy of the integration, which the source writes into the lease container to mark the leases it holds. When it is not set, the source takes a new random name at each start, so after a crash it cannot take back the leases of its previous run until they expire, and receives no changes for up to a minute. With a name that stays the same across restarts, it continues at once. Give each copy that runs at the same time its own name.
+        type: string
+        pattern: ^\S+$
+        example: orders-sync-1
+      startFromBeginning:
+        title: Start From Beginning
+        description: If true, the first start reads all the items of the container, from the oldest change, instead of only the changes made after it starts. Used only when the lease container holds no position yet for this source; afterwards the source continues from its saved position.
+        type: boolean
+      maxItemCount:
+        title: Max Items Per Batch
+        description: The largest number of items in one message, the JSON array of a batch. When not set, 100.
+        type: integer
+        example: 10
+      feedPollDelay:
+        title: Feed Poll Delay
+        description: How long to wait before checking again for new changes, when there were none, in milliseconds. A smaller value receives changes sooner, but makes more requests to Cosmos DB, which use request units. When not set, 5000 (5 seconds).
+        type: integer
+        example: 1000
+      leasePrefix:
+        title: Lease Prefix
+        description: A prefix for the names of the leases of this source in the lease container, such as `search-`. Give each integration that reads the same container its own prefix, so that they can share a lease container and each receives every change. Changing the prefix of a source starts it again without a saved position.
+        type: string
+        example: search-
   dataTypes:
     out:
       default: json
@@ -120,8 +158,16 @@ spec:
   dependencies:
     - "camel:azure-cosmosdb"
     - "camel:kamelet"
-    - "camel:jackson"
+    - "camel:jackson3"
   template:
+    beans:
+      - name: changeFeedOptions
+        type: "#class:com.azure.cosmos.models.ChangeFeedProcessorOptions"
+        properties:
+          startFromBeginning: "{{?startFromBeginning}}"
+          maxItemCount: "{{?maxItemCount}}"
+          feedPollDelay: "{{?feedPollDelay}}"
+          leasePrefix: "{{?leasePrefix}}"
     from:
       uri: azure-cosmosdb
       parameters:
@@ -134,6 +180,8 @@ spec:
         databaseEndpoint: "{{databaseEndpoint}}"
         leaseContainerName: "{{?leaseContainerName}}"
         leaseDatabaseName: "{{?leaseDatabaseName}}"
+        hostName: "{{?hostName}}"
+        changeFeedProcessorOptions: "#{{changeFeedOptions}}"
       steps:
         - marshal:
             json: {}

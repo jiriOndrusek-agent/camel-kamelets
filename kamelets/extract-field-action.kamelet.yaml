@@ -20,6 +20,7 @@ metadata:
   name: extract-field-action
   labels:
     camel.apache.org/kamelet.type: "action"
+    camel.apache.org/kamelet.verified: "true"
   annotations:
     camel.apache.org/kamelet.support.level: "Stable"
     camel.apache.org/catalog.version: "4.24.0-SNAPSHOT"
@@ -30,38 +31,66 @@ metadata:
 spec:
   definition:
     title: "Extract Field Action"
-    description: Extract a field from the message body.
+    description: |-
+      Replaces the body of each message that is a JSON object with the value of one of its fields, or copies that value into a header.
+
+      Use it to keep only the part of a message you need, such as the `payload` of an event or the `email` of a customer, or, with `headerOutput`, to have that value in a header for a later step while the body stays as it is. To do the opposite, and wrap a body in a field, use `hoist-field-action`.
+
+      Input: a JSON object, as JSON text or as parsed JSON (a Map or a Jackson `JsonNode`). The field must be at the top level of the object. A JSON array, or a body that is not JSON, fails.
+
+      Output: the body is the value of the field. A text, a number or a boolean is the plain value as text, such as `Ann` or `42`, with `Content-Type: text/plain`. An object or an array is JSON text, such as `{"name":"Ann"}`, with `Content-Type: application/json`. When `headerOutput` is true, the value goes into the header `CamelKameletsExtractFieldName`, or the header named by `headerOutputName`, as it is in the JSON: a text, a number, a boolean, or a Java `Map` or `List` for an object or an array. The body and its `Content-Type` are then left as they were.
+
+      Good to know: when the object does not have the field, or the field is `null`, the body is empty and the `Content-Type` header is removed, or with `headerOutput` the header is empty; the message does not fail. The `Content-Type` of the incoming message does not change how the body is read.
     required:
       - field
     properties:
       field:
         title: Field
-        description: The name of the field to extract
+        description: The name of the top-level field whose value to take.
         type: string
+        example: email
       headerOutput:
         title: Header Output
-        description: If enable the action will store the extracted field in an header named CamelKameletsExtractFieldName
+        description: If true, the value is put in a header, `CamelKameletsExtractFieldName` unless `headerOutputName` is set, and the body is left as it was. If false, the value replaces the body.
         type: boolean
         default: false
       headerOutputName:
         title: Header Output Name
-        description: A custom name for the header containing the extracted field
+        description: The name of the header to put the value in. Only used when `headerOutput` is true. The default, `none`, means the header `CamelKameletsExtractFieldName`.
         default: "none"
         type: string
+        example: customerEmail
       strictHeaderCheck:
         title: Strict Header Check
-        description: If enabled the action will check if the header output name (custom or default) has been used already in the exchange. If so, the extracted field is stored in the message body, if not, the extracted field is stored in the selected header (custom or default).
+        description: Only used when `headerOutput` is true. If true, and the message already has the header, the header keeps its old value and the value of the field replaces the body instead.
         type: boolean
         default: false
       trimField:
         title: Trim Field
-        description: If enabled we return the Raw extracted field
+        description: Deprecated and ignored. A text value now always comes out as the plain value, such as `Ann`, and an object or an array as JSON text. Kept so that a configuration that sets it still starts.
         type: boolean
         default: false
+        deprecated: true
     type: object
+  dataTypes:
+    # No 'default:' here on purpose: the action takes JSON text or parsed JSON as it is, and a json
+    # default would turn a parsed body into text only to parse it again. The output is text or JSON
+    # text, as the value is, and the action sets the Content-Type itself. See #3117.
+    out:
+      headers:
+        Content-Type:
+          title: Content Type
+          description: '`text/plain` when the value is a text, a number or a boolean, and `application/json` when it is an object or an array. Removed when the field is missing or `null`. Left as it was when `headerOutput` is true.'
+          type: string
+        CamelKameletsExtractFieldName:
+          title: Extracted Field
+          description: The value of the field, when `headerOutput` is true and `headerOutputName` is not set.
+          type: string
+    in:
+      headers: {}
   dependencies:
   - "camel:kamelet"
-  - "camel:jackson"
+  - "camel:jackson3"
   - "camel:kafka"
   template:
     beans:
@@ -76,39 +105,86 @@ spec:
     from:
       uri: kamelet:source
       steps:
+        # does the value replace the body, or go into a header
+        - setProperty:
+            name: extractFieldToBody
+            expression:
+              constant:
+                expression: "true"
         - choice:
             when:
               - expression:
                   simple:
-                    expression: "${header[Content-Type]} == 'application/json'"
+                    expression: "'{{headerOutput}}' == 'true'"
                 steps:
                   - setProperty:
-                      name: deserialized
+                      name: extractFieldToBody
                       expression:
                         constant:
-                          expression: "true"
-                  - unmarshal:
-                      json:
-                        unmarshalType: com.fasterxml.jackson.databind.JsonNode
-        - process:
-            ref: "{{extractField}}"
-        - choice:
-            when:
-              - expression:
-                  simple:
-                    expression: "${exchangeProperty[trimField]} == 'false'"
-                steps:
+                          expression: "false"
                   - choice:
                       when:
                         - expression:
                             simple:
-                              expression: "${exchangeProperty[deserialized]} == 'true'"
+                              expression: "'{{strictHeaderCheck}}' == 'true' && '{{headerOutputName}}' == 'none' && ${header.CamelKameletsExtractFieldName} != null"
+                          steps:
+                            - setProperty:
+                                name: extractFieldToBody
+                                expression:
+                                  constant:
+                                    expression: "true"
+                        - expression:
+                            simple:
+                              expression: "'{{strictHeaderCheck}}' == 'true' && '{{headerOutputName}}' != 'none' && ${header[{{headerOutputName}}]} != null"
+                          steps:
+                            - setProperty:
+                                name: extractFieldToBody
+                                expression:
+                                  constant:
+                                    expression: "true"
+        - process:
+            ref: "{{extractField}}"
+        - removeProperty:
+            name: trimField
+        - choice:
+            when:
+              - expression:
+                  simple:
+                    expression: "${exchangeProperty.extractFieldToBody} == 'true'"
+                steps:
+                  - choice:
+                      when:
+                        # the field is missing, or null
+                        - expression:
+                            simple:
+                              expression: "${body} == null"
+                          steps:
+                            - removeHeader:
+                                name: Content-Type
+                        # an object or an array stays JSON
+                        - expression:
+                            simple:
+                              expression: "${body} is 'java.util.Map' || ${body} is 'java.util.List'"
                           steps:
                             - marshal:
                                 json:
-                                  unmarshalType: com.fasterxml.jackson.databind.JsonNode
+                                  unmarshalType: tools.jackson.databind.JsonNode
+                            - convertBodyTo:
+                                type: String
                             - setHeader:
                                 name: Content-Type
                                 expression:
                                   constant:
                                     expression: application/json
+                      # a text, a number or a boolean is the plain value
+                      otherwise:
+                        steps:
+                          - convertBodyTo:
+                              type: String
+                          - setHeader:
+                              name: Content-Type
+                              expression:
+                                constant:
+                                  expression: text/plain
+        - removeProperty:
+            name: extractFieldToBody

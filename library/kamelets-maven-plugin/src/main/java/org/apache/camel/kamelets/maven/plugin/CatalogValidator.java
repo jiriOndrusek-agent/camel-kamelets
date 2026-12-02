@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import org.apache.camel.kamelets.catalog.KameletsCatalog;
 
 /**
  * Catalog-wide conventions for the Kamelet YAML files.
@@ -50,6 +51,12 @@ public final class CatalogValidator {
     static final String EXPECTED_PROVIDER = "Apache Software Foundation";
     static final String CREDENTIALS_DESCRIPTOR = "urn:camel:group:credentials";
     static final String DEPRECATED_DESCRIPTOR_PREFIX = "urn:alm:descriptor:com.tectonic.ui";
+
+    /**
+     * The longest summary, the first paragraph of the description that a list of the Kamelets shows.
+     */
+    static final int MAX_SUMMARY_LENGTH = 200;
+    private static final Pattern ATTRIBUTE_REFERENCE = Pattern.compile("(?<!\\\\)\\{[A-Za-z0-9_][A-Za-z0-9_-]*}");
 
     private static final Pattern PARAM = Pattern.compile("\\{\\{[?]?([A-Za-z0-9\\-._]+)(?:[:][^}]*)?}}");
 
@@ -83,13 +90,18 @@ public final class CatalogValidator {
             "set-kafka-key-action",
             "azure-storage-blob-event-based-source",
             "google-storage-event-based-source",
-            "elasticsearch-search-source",
-            "opensearch-search-source",
-            "kafka-azure-schema-registry-source",
-            "kafka-azure-schema-registry-sink",
-            "kafka-batch-azure-schema-registry-source",
             "cassandra-sink",
             "data-type-action");
+
+    /**
+     * The parameters of a kamelet: endpoint that the kamelet: component takes for itself (KameletComponent and
+     * KameletEndpoint in apache/camel): templateId, routeId, location and uuid are removed, and the endpoint options
+     * are bound to the kamelet: endpoint. None of them reaches the template.
+     */
+    static final Set<String> RESERVED_PROPERTY_NAMES = new TreeSet<>(Set.of(
+            "templateId", "routeId", "location", "uuid",
+            "block", "timeout", "failIfNoConsumers", "noErrorHandler", "advancedOptions",
+            "bridgeErrorHandler", "exceptionHandler", "exchangePattern", "lazyStartProducer"));
 
     private CatalogValidator() {
     }
@@ -213,11 +225,15 @@ public final class CatalogValidator {
         }
         verifyAnnotations(kamelets, errors);
         verifyDescriptors(kamelets, errors);
+        verifyReservedPropertyNames(kamelets, errors);
         verifyDuplicates(kamelets, errors);
+        verifySummary(kamelets, errors);
+        verifyAttributeReferences(kamelets, errors);
         verifyUsedParams(kamelets, errors);
         verifyTemplateConvention(kamelets, errors);
         verifyDependencies(kamelets, errors);
         verifyCatalogVersion(kamelets, errors);
+        verifyDataTypes(kamelets, errors);
         return errors;
     }
 
@@ -402,6 +418,25 @@ public final class CatalogValidator {
         }
     }
 
+    /**
+     * A Kamelet property must not have the name of a parameter that the kamelet: component takes for itself: such
+     * a parameter of kamelet:my-sink?name=value never reaches the template. location is where the Kamelet is
+     * loaded from, so the Kamelet is not found at all; the others configure the kamelet: endpoint instead.
+     */
+    static void verifyReservedPropertyNames(List<KameletInfo> kamelets, List<String> errors) {
+        for (KameletInfo k : kamelets) {
+            for (String key : k.properties().keySet()) {
+                for (String reserved : RESERVED_PROPERTY_NAMES) {
+                    if (reserved.equalsIgnoreCase(key)) {
+                        errors.add("property " + q(key) + " in kamelet " + q(k.name) + " has the name of the "
+                                + q(reserved) + " option of the kamelet: component, which takes it for itself and"
+                                + " does not pass it on to the template: choose another name");
+                    }
+                }
+            }
+        }
+    }
+
     static void verifyDuplicates(List<KameletInfo> kamelets, List<String> errors) {
         Set<String> titles = new HashSet<>();
         Set<String> descriptions = new HashSet<>();
@@ -418,6 +453,58 @@ public final class CatalogValidator {
             if (!descriptions.add(description)) {
                 errors.add("kamelet " + q(k.name) + " has duplicate description " + q(description));
             }
+        }
+    }
+
+    /**
+     * A list of the Kamelets shows the summary, the first paragraph of the description (see
+     * {@link KameletsCatalog#summary(String)}), so it must be one short sentence, followed by a blank line when the
+     * description goes on. See docs/modules/ROOT/pages/documenting.adoc.
+     */
+    static void verifySummary(List<KameletInfo> kamelets, List<String> errors) {
+        for (KameletInfo k : kamelets) {
+            if (k.definition() == null) {
+                continue;
+            }
+            String summary = KameletsCatalog.summary(str(k.definition().get("description")));
+            if (summary != null && summary.length() > MAX_SUMMARY_LENGTH) {
+                errors.add("kamelet " + q(k.name) + " has a summary of " + summary.length() + " characters, more than "
+                        + MAX_SUMMARY_LENGTH + ": the first paragraph of the description is what a list of the Kamelets"
+                        + " shows, so end it after the first sentence with a blank line");
+            }
+        }
+    }
+
+    /**
+     * The documentation page of a Kamelet renders its title, its description and the title and description of each
+     * property as AsciiDoc, where {@code {name}} is a reference to an attribute: {@code ${body}} or {@code {{body}}}
+     * in a text breaks the documentation build. Such a text must escape the brace, as {@code $\{body}}.
+     */
+    static void verifyAttributeReferences(List<KameletInfo> kamelets, List<String> errors) {
+        for (KameletInfo k : kamelets) {
+            if (k.definition() == null) {
+                continue;
+            }
+            checkAttributeReferences(k, "title", str(k.definition().get("title")), errors);
+            checkAttributeReferences(k, "description", str(k.definition().get("description")), errors);
+            for (Map.Entry<String, Object> e : k.properties().entrySet()) {
+                Map<String, Object> p = asMap(e.getValue());
+                if (p == null) {
+                    continue;
+                }
+                checkAttributeReferences(k, "title of property " + q(e.getKey()), str(p.get("title")), errors);
+                checkAttributeReferences(k, "description of property " + q(e.getKey()), str(p.get("description")),
+                        errors);
+            }
+        }
+    }
+
+    private static void checkAttributeReferences(KameletInfo k, String where, String text, List<String> errors) {
+        Matcher m = ATTRIBUTE_REFERENCE.matcher(text);
+        if (m.find()) {
+            errors.add("kamelet " + q(k.name) + " has " + q(m.group()) + " in its " + where
+                    + ", which the documentation reads as an AsciiDoc attribute: write " + q("\\" + m.group())
+                    + " instead");
         }
     }
 
@@ -458,6 +545,31 @@ public final class CatalogValidator {
                 summary.add(q(e.getKey()) + " (" + e.getValue() + " kamelets)");
             }
             errors.add("inconsistent " + VERSION_ANNOTATION + " across the catalog: " + String.join(", ", summary));
+        }
+    }
+
+    /**
+     * Every Kamelet declares in {@code spec.dataTypes} what it takes and gives on its own side: {@code out} for a
+     * source, {@code in} for a sink, both for an action. A Kamelet with nothing to declare says so with an empty
+     * {@code headers: {}} block and a comment that gives the reason, so that leaving it out is a decision and not an
+     * accident. See #3250 and docs/modules/ROOT/pages/development.adoc.
+     */
+    static void verifyDataTypes(List<KameletInfo> kamelets, List<String> errors) {
+        for (KameletInfo k : kamelets) {
+            List<String> sides = switch (k.label(TYPE_LABEL)) {
+                case "source" -> List.of("out");
+                case "sink" -> List.of("in");
+                case "action" -> List.of("in", "out");
+                default -> List.of();
+            };
+            Map<String, Object> dataTypes = k.map(k.spec(), "dataTypes");
+            for (String side : sides) {
+                if (k.map(dataTypes, side) == null) {
+                    errors.add("kamelet " + q(k.name) + " does not declare spec.dataTypes." + side + ": declare what it "
+                            + ("in".equals(side) ? "takes" : "gives") + ", or an empty \"headers: {}\" with a comment"
+                            + " that says why it has no default");
+                }
+            }
         }
     }
 

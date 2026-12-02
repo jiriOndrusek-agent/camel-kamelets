@@ -7,10 +7,25 @@ The HTTP Source Kamelet periodically fetches data from an HTTP endpoint. It supp
 - **URL**: The HTTP endpoint to fetch data from (required, must start with http:// or https://)
 - **Period**: The interval between fetches in milliseconds (default: 10000)
 - **Content Type**: The Accept header content type for the request (default: "application/json")
+- **Method**: The HTTP method of the request (default: GET)
 
-=== Authentication
+=== Logging In
 
-This is the basic HTTP source kamelet without authentication. For secured HTTP endpoints requiring authentication, use the HTTP Secured Source kamelet instead.
+The login options are all optional. Without them, the requests are sent without a login.
+
+[width="100%",cols="2,3,3",options="header"]
+|===
+| Login | Options | When the credentials are sent
+| Basic or Digest
+| `authUsername`, `authPassword`
+| After the service answers 401 and asks for them. With `authenticationPreemptive: true`, Basic credentials are sent with the first request.
+| Static token, such as an API key
+| `authMethod: Bearer`, `authBearerToken`
+| After the service answers 401 with a `WWW-Authenticate: Bearer` header. With `authenticationPreemptive: true`, with the first request, which most APIs need.
+| OAuth 2.0 client credentials
+| `oauth2ClientId`, `oauth2ClientSecret`, `oauth2TokenEndpoint`, optionally `oauth2Scope`
+| With every request: the Kamelet gets a token from `oauth2TokenEndpoint` and sends it as a Bearer token.
+|===
 
 === Output Format
 
@@ -65,6 +80,105 @@ The Kamelet outputs the HTTP response body and preserves any HTTP headers from t
 ----
 
 This example polls the endpoint every 5 seconds for status updates.
+
+=== Example with a Static Token
+
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:http-source"
+      parameters:
+        url: "https://api.example.com/v1/orders/status"
+        period: 60000
+        authMethod: Bearer
+        authBearerToken: "{{api.token}}"
+        authenticationPreemptive: true
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+The token is sent as the header `Authorization: Bearer` followed by the token.
+
+=== Status Codes That Send a Message
+
+Only a response with a status code in `okStatusCodeRange` is sent as a message. When the option is not set, it is `200-299`: a response with a status code of 300 or higher sends no message, the error is logged, and the address is fetched again at the next period. To also receive the responses with another code, such as 404 while a resource does not exist yet, list it together with the 2xx codes:
+
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:http-source"
+      parameters:
+        url: "https://api.example.com/v1/reports/today"
+        okStatusCodeRange: "200-299,404"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+The `CamelHttpResponseCode` header of the message then tells a 404 from a 200. Setting only `404` would stop the 200 responses.
+
+=== Method
+
+The request is a `GET` when `method` is not set. Some APIs return data only for a `POST`; set `method: POST` for them. The request has no body.
+
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:http-source"
+      parameters:
+        url: "https://api.example.com/v1/reports/search"
+        method: POST
+        period: 60000
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Going Through a Proxy
+
+To fetch the address through an HTTP proxy, set `proxyHost` and `proxyPort`. The proxy is used only when both are set. When the proxy asks for a login, also set `proxyUser` and `proxyPassword`: they are sent after the proxy answers 407 and asks for them.
+
+[source,yaml]
+----
+- route:
+    from:
+      uri: "kamelet:http-source"
+      parameters:
+        url: "https://api.example.com/v1/orders/status"
+        proxyHost: proxy.example.com
+        proxyPort: 3128
+        proxyUser: "{{proxy.user}}"
+        proxyPassword: "{{proxy.password}}"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+An `https://` address goes through the proxy too, in a tunnel.
+
+=== Following Redirects
+
+A redirect, a response with a status code such as 301, 302 or 307, is not followed when `followRedirects` is not set: it sends no message, the error is logged, and the address is fetched again at the next period. With `followRedirects: true`, the address in the `Location` header of the response is fetched, and its response is sent as the message.
+
+=== Trusting a Private Certificate Authority
+
+The certificate of an `https://` service is checked against the certificate authorities that Java trusts. A service whose certificate is signed by a private certificate authority fails with `PKIX path building failed`.
+
+With Camel JBang or Camel Main, put the certificate of the authority in a trust store, for example with `keytool -importcert -file ca.crt -keystore truststore.p12 -storetype PKCS12`, and set these application properties:
+
+[source,properties]
+----
+camel.ssl.enabled = true
+camel.ssl.trustStore = file:/etc/certs/truststore.p12
+camel.ssl.trustStorePassword = changeit
+camel.component.https.useGlobalSslContextParameters = true
+----
+
+That trust store then replaces the one of Java for every `https://` call of the application, so it must also hold the authorities of any public service the application calls. The `http://` calls are not changed.
 
 === Scheduling Behavior
 

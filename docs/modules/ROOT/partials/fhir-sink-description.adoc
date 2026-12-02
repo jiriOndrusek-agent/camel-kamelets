@@ -2,7 +2,7 @@
 
 === FHIR Operations
 
-This Kamelet supports various FHIR operations including CREATE, READ, UPDATE, DELETE, SEARCH, and others. You must specify both the API name and method name for the operation.
+This Kamelet sends the FHIR resource in the message body to the server. You must specify both the API name and the method name of the operation, and the operation must take the resource as input: `CREATE`, `UPDATE`, `DELETE` or `VALIDATE`, each with the method name `resource`. Operations that do not take a resource, such as READ or SEARCH, fail.
 
 === FHIR Versions
 
@@ -21,6 +21,37 @@ Supports both JSON (default) and XML encoding for FHIR resources. The Kamelet au
 Supports multiple authentication methods:
 - OAuth 2.0 access tokens
 - Basic authentication with username and password
+
+=== Timeouts, Compression and Summary
+
+The connection to the server, and the answer to each request, each time out after 10 seconds unless
+`connectionTimeout` and `socketTimeout` say otherwise. `compress` sends the resource compressed with GZIP.
+`summary` asks the server for a short answer, with the FHIR `_summary` parameter; the server still stores the whole
+resource. `validationMode` `NEVER` skips the read of `/metadata` before the first message, for a server that does
+not serve it.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:kafka-source"
+      parameters:
+        topic: "admissions"
+        bootstrapServers: "localhost:9092"
+      steps:
+        - to:
+            uri: "kamelet:fhir-sink"
+            parameters:
+              serverUrl: "https://fhir.example.com/fhir"
+              apiName: "CREATE"
+              methodName: "resource"
+              accessToken: "my-oauth-token"
+              connectionTimeout: 5000
+              socketTimeout: 60000
+              compress: true
+              summary: "TRUE"
+              validationMode: "NEVER"
+----
 
 === Proxy Support
 

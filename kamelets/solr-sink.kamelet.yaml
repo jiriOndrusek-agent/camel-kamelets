@@ -27,10 +27,20 @@ metadata:
     camel.apache.org/kamelet.namespace: "Search"
   labels:
     camel.apache.org/kamelet.type: "sink"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "Solr Sink"
-    description: Send documents to Solr Collection.
+    description: |-
+      Adds each message, a JSON object or a JSON array of objects, as one or more documents to a collection or core of Apache Solr, so that they can be searched.
+
+      Use it to make records searchable in Solr, such as products, articles or orders. To run a query on a schedule, use `solr-source`.
+
+      Input: the body is JSON text: an object for one document, such as `{"id": "order-42", "status_s": "shipped"}`, or an array of objects for several. A document with the same `id` as one already stored replaces it.
+
+      Output: when it is used inside a route, the body afterwards is the answer of Solr, as a Map-like object with its `responseHeader`.
+
+      Good to know: a body that is not JSON fails the message. With `autocommit` false, the default, the documents become searchable only when Solr commits them, as set in the configuration of the collection. It connects with plain HTTP by default; set `enableSSL` to true for a Solr that is reached with HTTPS, and give the certificate in `certificate` when Solr uses a self-signed certificate. Headers that start with `CamelSolr` are removed from the message first, so they cannot change what the Kamelet does. The documents go to the `/update` handler of the collection, or to the one in `requestHandler`. When Solr does not answer, a message fails only after 10 minutes, and the first one over plain HTTP after twice as long; set `requestTimeout` to fail sooner.
     required:
       - servers
       - collection
@@ -38,41 +48,78 @@ spec:
     properties:
       collection:
         title: Collection
-        description: Solr Collection name
+        description: The name of the Solr collection, or of the core on a Solr server that does not run in SolrCloud mode, to add the documents to.
         type: string
+        example: products
       servers:
         title: Servers
-        description: Comma separated list of Solr Servers and ports
+        description: The address of the Solr server, as `host:port`, without `http://` and without the `/solr` path. The port of Solr is 8983 by default.
         type: string
+        example: "solr.example.com:8983"
       autocommit:
-        title: Autocommit 
-        description: If autocommit should be enabled or not
+        title: Autocommit
+        description: If true, Solr commits after each message, so the documents can be searched at once. Commits are costly, so leave it false for many messages and let Solr commit on its own schedule.
         type: boolean
         default: false
       username:
         title: Username
-        description: Username to connect to Solr.
+        description: The Solr user to log in as, with Basic authentication. Leave it out for a Solr without login.
         type: string
         x-descriptors:
         - urn:camel:group:credentials
       password:
         title: Password
-        description: Password to connect to Solr.
+        description: The password of the Solr user in `username`.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
+      enableSSL:
+        title: Enable SSL
+        description: If true, it connects with HTTPS. Leave it false for a Solr that is reached with plain HTTP.
+        type: boolean
+        default: false
+      certificate:
+        title: Certificate
+        description: The certificate of Solr, or of the certificate authority (CA) that signed it, as a PEM or DER file encoded in base64 on one line, such as the output of `base64 -w0 solr.crt` (`base64 -i solr.crt` on macOS). Needed when Solr uses a self-signed certificate, or one that Java does not trust. When it is not set, the certificates that Java trusts are used. Only used when `enableSSL` is true.
+        type: string
+      requestHandler:
+        title: Request Handler
+        description: The path of the request handler of the collection to send the documents to, such as `/update/catalog`, a handler defined in the configuration of the collection, for example with its own defaults or update chain. When it is not set, `/update` is used.
+        type: string
+        pattern: "^/[A-Za-z0-9_./-]+$"
+        example: "/update/catalog"
+      connectionTimeout:
+        title: Connection Timeout
+        description: How long to wait for the connection to Solr, in milliseconds. When it is not set, it is 60000, which is one minute. Over plain HTTP, the first message can wait twice as long, as the Solr client first checks the server with a `HEAD` request.
+        type: integer
+        example: 5000
+      requestTimeout:
+        title: Request Timeout
+        description: How long to wait for the answer of Solr to each message, in milliseconds. When Solr has not answered in time, the message fails. When it is not set, it is 600000, which is 10 minutes. Over plain HTTP, the first message can wait twice as long, as the Solr client first checks the server with a `HEAD` request.
+        type: integer
+        example: 30000
   types:
     in:
       mediaType: application/json
+  dataTypes:
+    in:
+      default: json
+      types:
+        json:
+          format: "application-json"
+          description: "One document as a JSON object, or several as a JSON array, as JSON text in bytes."
+          mediaType: application/json
   dependencies:
   - "camel:solr"
-  - "camel:jackson"
+  - "camel:jackson3"
   - "camel:kamelet"
   template:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelSolr*
         - setHeader:
             name: CamelSolrOperation
             expression:
@@ -88,4 +135,4 @@ spec:
         - removeHeader:
             name: content-type
         - to:
-            uri: "solr:{{servers}}/solr/?autocommit={{autocommit}}&password=RAW({{?password}})&username=RAW({{?username}})"
+            uri: "solr:{{servers}}/solr/?autocommit={{autocommit}}&password=RAW({{?password}})&username=RAW({{?username}})&enableSSL={{enableSSL}}&certificatePath=RAW(base64:{{?certificate}})&requestHandler={{?requestHandler}}&connectionTimeout={{?connectionTimeout}}&requestTimeout={{?requestTimeout}}"

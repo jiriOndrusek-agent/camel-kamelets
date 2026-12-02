@@ -1,24 +1,92 @@
 == Kafka Sink Kamelet Description
 
-=== Headers Support
-
-The Kamelet is able to understand the following headers to be set:
-
-- `key` / `kafka-key` / `ce-key` / `ce-kafkakey`: as message key
-- `partition-key` / `ce-partitionkey`: as message partition key
-
-Both headers are optional.
-
 === Authentication
 
-This Kamelet uses Plain Login Module for authentication with username and password.
+The `saslAuthType` option chooses how the Kamelet logs in to Kafka. The options that each type needs are listed below;
+leave the others empty.
 
-=== Security Protocols
+[width="100%",cols="1,3",options="header"]
+|===
+| `saslAuthType` | Options to set
+| `NONE` | None. No login and no TLS, as a local Kafka expects.
+| `PLAIN`, `SCRAM_SHA_256`, `SCRAM_SHA_512` | `saslUsername` and `saslPassword`.
+| `SSL` | `sslTruststoreLocation` and `sslTruststorePassword`; for mutual TLS also `sslKeystoreLocation`, `sslKeystorePassword` and `sslKeyPassword`.
+| `OAUTH` | `oauthClientId`, `oauthClientSecret` and `oauthTokenEndpointUri`; `oauthScope` when the provider asks for one.
+| `AWS_MSK_IAM` | None in the Kamelet: the AWS credentials are taken from the environment the integration runs in.
+| `KERBEROS` | None in the Kamelet: Kerberos is configured in the environment the integration runs in.
+|===
 
-Supports multiple security protocols:
-- SASL_PLAINTEXT
-- PLAINTEXT
-- SASL_SSL
-- SSL
+=== Schema registry
 
-Default security protocol is SASL_SSL with PLAIN SASL mechanism.
+To write the records with a schema kept in a schema registry, set `schemaRegistryVendor`, `schemaRegistryUrl` and
+`schemaFormat` (the default is `avro`). With `json`, the body must be JSON text (or a Map); the Kamelet turns it into
+an object, and the record is written with a JSON Schema made from it, which accepts any JSON object. With `avro`,
+`confluent` and `apicurio` write a text body as an Avro string, while `aws-glue` needs an Avro record, which a step must
+create in code. With `protobuf`, the body must be a Protobuf message, such as an object of a class generated from the
+`.proto` file or a `DynamicMessage`; JSON text fails. To send JSON text, put
+xref:protobuf-message-action.adoc[`protobuf-message-action`] before the sink: it turns JSON text into a Protobuf
+message of the `.proto` schema you give, with no generated classes. With `azure`, also set `schemaGroup`. The sink registers the
+schema it makes, and does not check the message against a schema that is already registered for the topic.
+
+[width="100%",cols="1,1,3",options="header"]
+|===
+| `schemaRegistryVendor` | `schemaFormat` | Registry
+| `confluent` | `avro`, `json`, `protobuf` | Confluent Schema Registry, and the registries with the same API, such as the one of Redpanda and Karapace. `schemaRegistryUrl` is the URL of the registry, such as `http://localhost:8081`.
+| `apicurio` | `avro`, `protobuf` | Apicurio Registry 3.x. `schemaRegistryUrl` is the URL of the registry API, such as `http://localhost:8080/apis/registry/v3`.
+| `aws-glue` | `avro`, `json`, `protobuf` | AWS Glue Schema Registry. Set `schemaRegistryRegion`, unless the environment has the region (such as `AWS_REGION`), and `schemaRegistryName`, unless the registry is `default-registry`. `schemaRegistryUrl` is not needed. The AWS credentials are taken from the AWS default credentials chain.
+| `azure` | `avro` | Azure Schema Registry of Event Hubs. `schemaRegistryUrl` is the fully qualified name of the namespace, such as `my-namespace.servicebus.windows.net`. The sink needs `schemaGroup`. The credentials are taken by the Azure `DefaultAzureCredential`, such as from the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` variables.
+|===
+
+The serde jars of the vendor are not part of the Kamelet. Camel JBang downloads them by itself; the Confluent jars are
+in the Confluent Maven repository, not in Maven Central, so run with `--repos=confluent`. In a Maven project, add the
+jar of the vendor and format, such as `io.confluent:kafka-avro-serializer`, and for Confluent the repository
+`https://packages.confluent.io/maven/`. To log in to a `confluent` or `apicurio` registry, set `schemaRegistryUsername`
+and `schemaRegistryPassword` (basic auth), or `schemaRegistryOauthTokenEndpoint`, `schemaRegistryOauthClientId`,
+`schemaRegistryOauthClientSecret` and, if needed, `schemaRegistryOauthScope` (OAuth2). `azure` and `aws-glue` log in with
+the credentials of the environment.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:timer-source"
+      parameters:
+        period: 10000
+        message: '{"id": 42, "item": "book"}'
+        contentType: application/json
+      steps:
+        - to:
+            uri: "kamelet:kafka-sink"
+            parameters:
+              bootstrapServers: "localhost:9092"
+              topic: orders
+              saslAuthType: NONE
+              schemaRegistryVendor: confluent
+              schemaRegistryUrl: "http://localhost:8081"
+              schemaFormat: json
+----
+
+=== Usage example
+
+The route below sends a JSON order every ten seconds to the `orders` topic, with the order number as the record key.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:timer-source"
+      parameters:
+        period: 10000
+        message: '{"id": 42, "item": "book"}'
+        contentType: application/json
+      steps:
+        - setHeader:
+            name: key
+            constant: "42"
+        - to:
+            uri: "kamelet:kafka-sink"
+            parameters:
+              bootstrapServers: "localhost:9092"
+              topic: orders
+              saslAuthType: NONE
+----

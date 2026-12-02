@@ -8,9 +8,9 @@ The Apache Camel Kamelet Catalog is the default catalog of reusable Camel route
 templates ("Kamelets"), distributed as Kubernetes-style YAML and consumed by
 Camel, Camel K, Camel Quarkus and Camel Spring Boot.
 
-- Version: 4.20.0
-- Camel: 4.20.0
-- Java: 17+
+- Version: 4.24.0-SNAPSHOT
+- Camel: 4.24.0-SNAPSHOT
+- Java: 21+
 - Build: Maven (`mvn verify`); Go is required for the `crds/` generator
 - Issue tracker: GitHub — https://github.com/apache/camel-kamelets/issues
 - Related repository: `apache/camel` (Camel core — the Kamelet **runtime**
@@ -290,7 +290,7 @@ When reviewing a PR that adds or changes a Kamelet template:
 
 ```
 camel-kamelets/
-├── kamelets/                    # ~250 *.kamelet.yaml route templates (the product)
+├── kamelets/                    # ~230 *.kamelet.yaml route templates (the product)
 ├── library/
 │   ├── camel-kamelets/          # resource bundle (jars the YAML)
 │   ├── camel-kamelets-bom/      # Maven BOM (pom only)
@@ -299,7 +299,7 @@ camel-kamelets/
 │   └── kamelets-maven-plugin/   # build-time validation plugin
 ├── crds/                        # Go CRD client generator (build/CI)
 ├── script/                      # version-bump helper + catalog dependency scan
-├── templates/                   # init .vm template + Pipe examples
+├── templates/                   # init .vm template
 ├── tests/camel-kamelets-itest/  # Citrus integration tests
 └── docs/modules/ROOT/           # Antora AsciiDoc (security-model.adoc lives here)
 ```
@@ -326,6 +326,14 @@ mvn verify -Pcoverage                        # with coverage
   `github:apache/...` source only).
 - Properties are declared as JSON-schema in `spec.definition`; mark secrets
   `format: password` + `x-descriptors: [urn:camel:group:credentials]`.
+- Descriptions follow
+  [`docs/modules/ROOT/pages/documenting.adoc`](docs/modules/ROOT/pages/documenting.adoc):
+  written for integrators who do not know Camel and for AI assistants, which
+  read only the YAML. A one-sentence summary as the first paragraph (at most 200
+  characters, as lists of Kamelets show it and the build checks it), then `Use it to`,
+  `Input:`, `Output:` and `Good to know:` paragraphs; every fact checked by
+  running the Kamelet. A `spec.dataTypes` `default` is not documentation:
+  Camel runs its transformer on every message, so adding one changes behaviour.
 
 ## Links
 

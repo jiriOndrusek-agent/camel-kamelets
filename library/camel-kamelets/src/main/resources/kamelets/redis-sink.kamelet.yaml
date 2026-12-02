@@ -20,6 +20,7 @@ metadata:
   name: redis-sink
   labels:
     camel.apache.org/kamelet.type: "sink"
+    camel.apache.org/kamelet.verified: "true"
   annotations:
     camel.apache.org/kamelet.support.level: "Stable"
     camel.apache.org/catalog.version: "4.24.0-SNAPSHOT"
@@ -30,7 +31,16 @@ metadata:
 spec:
   definition:
     title: "Redis Sink"
-    description: "Write object to a Redis cache."
+    description: |-
+      Runs a Redis command for each message, such as storing the body under a key with `SET`, adding it to a list with `RPUSH`, or publishing it on a channel with `PUBLISH`.
+
+      Use it to put values in a Redis cache for other applications to read, to push work items onto a Redis list, or to publish events on a Redis channel that `redis-source` or other subscribers listen to.
+
+      Input: the body is the value, as text. The `key` header (or `ce-key`) gives the key, for commands that work on a key such as `SET`, `GET` or `RPUSH`. The `channel` header (or `ce-channel`) gives the channel for `PUBLISH`; without it, the channel in `channels` is used.
+
+      Output: when it is used inside a route, the body afterwards is what Redis answered, such as the value for `GET` or the new length of the list for `RPUSH`; for `SET` the body is unchanged.
+
+      Good to know: the default `command` is `GET`, which reads and stores nothing, so set it to the command you need. A body that is not text, such as a Map, fails the message; turn it into JSON text first, for example with `json-serialize-action`. By default it connects with no password and no TLS, to database 0: set `password` (and `username` for an ACL user) for a Redis server that asks for a login, and `ssl` for one that needs TLS. Headers that start with `CamelRedis` are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - redisHost
       - redisPort
@@ -39,34 +49,97 @@ spec:
     properties:
       redisHost:
         title: Redis Host
-        description: The host where Redis server is running
+        description: The host name or IP address of the Redis server.
         type: string
+        example: redis.example.com
       redisPort:
         title: Redis Port
-        description: The port where Redis server is running
+        description: The port of the Redis server, usually 6379.
         type: integer
+        example: 6379
+      username:
+        title: Username
+        description: The Redis user to log in as, for a Redis server with access control lists (ACL, Redis 6 and later). Leave it empty to log in with `password` alone, as the `default` user.
+        type: string
+        x-descriptors:
+        - urn:camel:group:credentials
+      password:
+        title: Password
+        description: The password to log in to Redis with, the one set with `requirepass` or the password of the user in `username`. Leave it empty for a Redis server that does not ask for a password.
+        type: string
+        format: password
+        x-descriptors:
+        - urn:camel:group:credentials
+      database:
+        title: Database
+        description: The number of the Redis database to use, from 0 to 15 on a Redis server with the default settings. The commands run on this database.
+        type: integer
+        default: 0
+        example: 1
+      ssl:
+        title: Use TLS
+        description: "Whether to connect with TLS (SSL), for a Redis server that offers TLS on `redisPort`. The certificate of the server is checked: it must be trusted by Java, as one from a public certificate authority is, and name `redisHost`."
+        type: boolean
+        default: false
       command:
         title: Command
-        description: Redis Command 
+        description: The Redis command to run for each message, such as `SET` to store the body under the key, `RPUSH` or `LPUSH` to add it to a list, `SADD` to add it to a set, or `PUBLISH` to send it on a channel.
         type: string
         default: GET
+        example: SET
       channels:
         title: Channels
-        description: Redis Channels
+        description: The channel that `PUBLISH` sends to when the message has no `channel` or `ce-channel` header.
         type: string
         default: one
       serializer:
         title: Serializer
-        description: RedisSerializer fully qualified name implementation 
+        description: The full Java class name of the Spring Data Redis serializer that turns the values and keys into the bytes Redis stores. The default stores them as text.
         type: string
         default: org.springframework.data.redis.serializer.StringRedisSerializer
+  dataTypes:
+    # No 'default:' here on purpose: the value can be any text, such as JSON; a text default would set
+    # the Content-Type header to text/plain on every message, also when the body is JSON or XML. See
+    # #3117.
+    in:
+      headers:
+        key:
+          title: Key
+          description: The key to store, read or change, such as `order:42`. When it is not set, `ce-key` is used.
+          type: string
+        ce-key:
+          title: Key (CloudEvents)
+          description: The key, when the message is a CloudEvent. Used only when `key` is not set.
+          type: string
+        channel:
+          title: Channel
+          description: The channel to publish on, for `PUBLISH`. When it is not set, `ce-channel` is used, and then `channels`.
+          type: string
+        ce-channel:
+          title: Channel (CloudEvents)
+          description: The channel to publish on, when the message is a CloudEvent. Used only when `channel` is not set.
+          type: string
   dependencies:
     - "camel:kamelet"
     - "camel:spring-redis"
   template:
+    beans:
+      - name: redisConnectionFactory
+        type: "#class:org.springframework.data.redis.connection.jedis.JedisConnectionFactory"
+        initMethod: afterPropertiesSet
+        destroyMethod: destroy
+        properties:
+          standaloneConfiguration.hostName: "{{redisHost}}"
+          standaloneConfiguration.port: "{{redisPort}}"
+          standaloneConfiguration.database: "{{database}}"
+          standaloneConfiguration.username: "{{?username}}"
+          password: "{{?password}}"
+          useSsl: "{{ssl}}"
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelRedis*
         - choice:
             when:
               - expression:
@@ -107,6 +180,15 @@ spec:
                       expression:
                         simple:
                           expression: "${header[ce-channel]}"
+              - expression:
+                  simple:
+                    expression: "${header[CamelRedis.Channel]} == null"
+                steps:
+                  - setHeader:
+                      name: CamelRedis.Channel
+                      expression:
+                        constant:
+                          expression: "{{channels}}"
         - setHeader:
             name: CamelRedis.Message
             expression:
@@ -125,3 +207,4 @@ spec:
               channels: "{{channels}}"
               command: "{{command}}"
               serializer: "#class:{{serializer}}"
+              connectionFactory: "#bean:{{redisConnectionFactory}}"

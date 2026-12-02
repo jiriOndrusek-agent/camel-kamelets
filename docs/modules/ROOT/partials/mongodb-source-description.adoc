@@ -8,39 +8,24 @@ This Kamelet supports MongoDB authentication using username and password credent
 
 The MongoDB Source Kamelet supports the following configurations:
 
-- **Hosts**: MongoDB server hosts and ports (required)
-- **Collection**: MongoDB collection name to query (required)
+- **Hosts**: MongoDB server hosts and ports; set either this or the connection string
+- **Connection String**: a MongoDB connection string, such as the `mongodb+srv://` string of MongoDB Atlas, used
+  instead of the hosts, username, password and SSL settings
+- **Collection**: MongoDB collection name to read; it must be a capped collection (required)
 - **Database**: MongoDB database name (required)
 - **Username**: Username for authentication (optional)
 - **Password**: Password for authentication (optional)
-- **Query**: MongoDB query filter in JSON format
-- **Tail**: Enable tailable cursor for real-time changes
-- **Create Collection**: Auto-create collection if it doesn't exist
+- **SSL**: Whether to connect with TLS (default: true); set it to false for a MongoDB without TLS
+- **Tail Track Increasing Field**: A field whose value grows with each new document
+- **Persistent Tail Tracking**: Remember the last document read across restarts (needs the increasing field)
+- **Tail Tracking Name** (`persistentId`): The name the place is stored under; give each source its own
+- **Tail Tracking Database** and **Collection** (`tailTrackDb`, `tailTrackCollection`): Where the place is stored
 
 === Output Format
 
-The Kamelet outputs MongoDB documents as JSON objects, preserving the original document structure including ObjectId fields.
+The Kamelet reads the documents of a capped collection with a tailable cursor: first the documents already there, then each new one as it is added. Each document is sent as one message, as JSON text.
 
 === Usage Example
-
-[source,yaml,subs='+attributes,macros']
-----
-- route:
-    from:
-      uri: "kamelet:mongodb-source"
-      parameters:
-        hosts: "mongodb.example.com:27017"
-        database: "analytics"
-        collection: "events"
-        username: "mongouser"
-        password: "mongopass"
-        query: '{"status": "active"}'
-      steps:
-        - to:
-            uri: "kamelet:log-sink"
-----
-
-=== Example with Tailable Cursor
 
 [source,yaml,subs='+attributes,macros']
 ----
@@ -53,13 +38,20 @@ The Kamelet outputs MongoDB documents as JSON objects, preserving the original d
         collection: "app_logs"
         username: "mongouser"
         password: "mongopass"
-        tail: true
       steps:
         - to:
             uri: "kamelet:log-sink"
 ----
 
-=== Replica Set Example
+=== Example with Persistent Tail Tracking
+
+The Kamelet stores the `seq` value of the last document read, and after a restart goes on from there. It stores it
+when the integration stops, so after a crash it reads again the documents since the last stop.
+
+The place is stored in a document named after `persistentId`, in the `camelTailTracking` collection of the same
+database. Give each source its own `persistentId`: sources without one share a single place, and a restarted source
+then reads documents again or skips them. Set `tailTrackDb` and `tailTrackCollection` to store the place elsewhere,
+for example when the user may only read the database of the events:
 
 [source,yaml,subs='+attributes,macros']
 ----
@@ -69,15 +61,68 @@ The Kamelet outputs MongoDB documents as JSON objects, preserving the original d
       parameters:
         hosts: "mongo1.example.com:27017,mongo2.example.com:27017,mongo3.example.com:27017"
         database: "production"
-        collection: "orders"
+        collection: "events"
         username: "mongouser"
         password: "mongopass"
-        query: '{"created_at": {"$gte": {"$date": "2023-01-01T00:00:00Z"}}}'
+        tailTrackIncreasingField: "seq"
+        persistentTailTracking: true
+        persistentId: "events-to-kafka"
+        tailTrackDb: "camelstate"
+        tailTrackCollection: "trackers"
       steps:
         - to:
             uri: "kamelet:log-sink"
 ----
 
-=== Query Format
+The place is then the document `{ persistentId: "events-to-kafka", lastTrackingValue: 42 }` in
+`camelstate.trackers`.
 
-MongoDB queries should be provided in standard MongoDB JSON query format. The kamelet supports complex queries including operators like $gte, $lte, $in, etc.
+=== Capped Collections
+
+The collection must be capped, or the Kamelet fails to start. A capped collection is created with a fixed size, for example in `mongosh`:
+
+[source,javascript]
+----
+db.createCollection("events", { capped: true, size: 100000 })
+----
+
+=== Connecting with a connection string
+
+Set either `hosts` or `connectionString`. Use `connectionString` to connect to MongoDB Atlas with its
+`mongodb+srv://` string, to log in as a user defined in a database other than `admin` (with `authSource`), or to give
+other settings of the MongoDB connection string, such as `replicaSet` or `tls`. When it is set, `hosts`, `username`,
+`password`, `ssl` and `sslValidationEnabled` are not used, and TLS is used as the string says: always with
+`mongodb+srv://`, and with `mongodb://` only when it has `tls=true`.
+
+Write `@`, `/`, `:` and `%` in the user name or the password as `%40`, `%2F`, `%3A` and `%25`. The connection string
+holds the password, so keep it in a secret, like the `password` option.
+
+With MongoDB Atlas, copy the string from the Connect dialog of the cluster:
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:mongodb-source"
+      parameters:
+        connectionString: "mongodb+srv://myuser:mypassword@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority"
+        database: "logs"
+        collection: "app_logs"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+For a user defined in the `shop` database, on a MongoDB without TLS:
+
+[source,yaml,subs='+attributes,macros']
+----
+connectionString: "mongodb://shopuser:shoppass@mongo1.example.com:27017,mongo2.example.com:27017/?authSource=shop&replicaSet=rs0"
+----
+
+To read from a secondary member of a replica set, and so take load off the primary, add `readPreference`:
+
+[source,yaml,subs='+attributes,macros']
+----
+connectionString: "mongodb://mongouser:mongopass@mongo1.example.com:27017,mongo2.example.com:27017,mongo3.example.com:27017/?replicaSet=rs0&readPreference=secondaryPreferred"
+----

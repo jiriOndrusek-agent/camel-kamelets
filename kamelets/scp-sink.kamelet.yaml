@@ -28,10 +28,20 @@ metadata:
     camel.apache.org/kamelet.namespace: "File"
   labels:
     camel.apache.org/kamelet.type: "sink"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "SCP Sink"
-    description: Send file to an FTP Server through Secure Copy Protocol
+    description: |-
+      Copies each message as a file to a directory on a remote server, with SCP (secure copy) over an SSH connection.
+
+      Use it to copy files to a server you reach with SSH that does not offer SFTP, for example to drop a configuration or a report on a host. To append to or keep existing files, or to create the directory when it is missing, use `sftp-sink` instead.
+
+      Input: the body is the content of the file, as text, bytes or a stream. Text is turned into bytes before the copy, and the `Content-Type` header is set to `application/octet-stream`. A file is passed on as it is, and so is a stream, unless stream caching is turned off. The name of the file comes from the `CamelFileName` header, which may hold subdirectories, such as `reports/data.csv`; without it, a unique name is generated.
+
+      Output: the body is the content of the file, as bytes when it was text, and the `Content-Type` header is `application/octet-stream`. The `CamelFileNameProduced` header is set to the path of the file on the server.
+
+      Good to know: files are written in `directoryName`, or else in the home directory of `username`, with the rights of that user, and a file with the same name is replaced. `directoryName` must exist: when it does not, every file is written as a file with the name of the directory. A file name that points outside the directory fails the message. The key of the server is checked against the file in `knownHostsUri`, or else `~/.ssh/known_hosts` of the user that runs the integration, unless `strictHostKeyChecking` is `no`. Do not place it after messages from an untrusted source. Headers that start with `CamelFile` or `CamelOverruleFile`, except `CamelFileName`, are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - serverName
       - serverPort
@@ -39,54 +49,78 @@ spec:
     properties:
       serverName:
         title: Hostname
-        description: The hostname of the FTP server
+        description: The host name or IP address of the server to copy the files to.
         type: string
+        example: files.example.com
       serverPort:
         title: Port
-        description: The port of the FTP server
+        description: The SSH port of the server, usually 22.
         type: string
+        example: "22"
       username:
         title: Username
-        description: Username for accessing FTP Server
+        description: The user to log in as. The files are written in the home directory of this user.
         type: string
       password:
         title: Password
-        description: Password for accessing FTP Server
+        description: The password of `username`. Leave it empty to log in with a private key, set in `privateKeyFile`.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       privateKeyFile:
         title: Private Key File
-        description: Set the private key file so that the SCP endpoint can do private key verification.
+        description: The path of a private key file on the machine that runs the integration, to log in with instead of a password. The matching public key must be in the `authorized_keys` of `username` on the server.
         type: string
+        example: /etc/scp/keys/id_rsa
       privateKeyPassphrase:
         title: Private Key Passphrase
-        description: Set the private key file passphrase so that the SCP endpoint can do private key verification.
+        description: The passphrase of the private key in `privateKeyFile`, when the key is protected by one.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       strictHostKeyChecking:
         title: Strict Host Checking
-        description: Sets whether to use strict host key checking. One of yes, no or
-          ask. With no, the server host key is accepted without being checked against
-          a known_hosts entry.
+        description: Whether the key of the server must be found in `~/.ssh/known_hosts` of the user that runs the integration. With `yes`, a server that is not in it is refused. With `no`, any server is accepted without checking its key, so someone in between could read the files and the password. `ask` is meant for interactive use.
         type: string
         enum: ["yes", "no", "ask"]
         default: "yes"
       knownHostsUri:
         title: Known Hosts URI
-        description: The known_hosts file used to verify the server host key, loaded
-          from the classpath by default. Needed when the process has no
-          $HOME/.ssh/known_hosts to fall back on.
+        description: A known_hosts file that holds the key of the server, such as one made with `ssh-keyscan`. A path is read as a file; `classpath:` followed by a name reads a resource of the application. Use it when the user that runs the integration has no `~/.ssh/known_hosts` with the server in it.
         type: string
-        pattern: "^(http|https|file|classpath|ref|bean)://.*"
+        pattern: "^(classpath:)?[^:]+$"
       useUserKnownHostsFile:
         title: Use User Known Hosts File
-        description: If knownHostFile has not been explicit configured then use the host file from System.getProperty(user.home)/.ssh/known_hosts.
+        description: If true, the key of the server is looked up in `~/.ssh/known_hosts` of the user that runs the integration.
         type: boolean
         default: true
+      directoryName:
+        title: Directory Name
+        description: The directory on the server to write the files to, such as `incoming/reports` or `/data/incoming`. A path without a leading `/` is relative to the home directory of `username`. It must exist, as it is not created; when it is missing, each file is written as a file with the name of the directory instead. When it is not set, the files are written in the home directory.
+        type: string
+        pattern: "^[A-Za-z0-9_./~@+=,-]*$"
+        example: incoming/reports
+      chmod:
+        title: File Permissions
+        description: The permissions to give each new file, as three octal digits, such as `640` for read and write by the owner and read by the group. The umask of the server can take some away, so with the usual umask 022 the `664` used when it is not set gives `644`. A file that already exists keeps its permissions, and only its content is replaced.
+        type: string
+        pattern: "^[0-7]{3}$"
+        example: "640"
+  dataTypes:
+    in:
+      default: binary
+      types:
+        binary:
+          format: "application-octet-stream"
+          description: "The content of the file, as bytes. A file, and a stream while stream caching is on, are passed on as they are."
+          mediaType: application/octet-stream
+      headers:
+        CamelFileName:
+          title: File Name
+          description: The name of the file to write in the home directory of the user, such as `report.txt` or `reports/report.txt`. When it is not set, a unique name is generated.
+          type: string
   dependencies:
     - "camel:jsch"
     - "camel:kamelet"
@@ -94,5 +128,8 @@ spec:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: "Camel(File|OverruleFile).*"
+            excludePattern: CamelFileName
         - to:
-            uri: "scp:{{serverName}}:{{serverPort}}?knownHostsUri={{?knownHostsUri}}&password=RAW({{?password}})&privateKeyFile=RAW({{?privateKeyFile}})&privateKeyPassphrase={{?privateKeyPassphrase}}&strictHostKeyChecking={{?strictHostKeyChecking}}&useUserKnownHostsFile={{?useUserKnownHostsFile}}&username=RAW({{?username}})"
+            uri: "scp:{{serverName}}:{{serverPort}}/{{?directoryName}}?chmod={{?chmod}}&knownHostsFile={{?knownHostsUri}}&password=RAW({{?password}})&privateKeyFile=RAW({{?privateKeyFile}})&privateKeyFilePassphrase=RAW({{?privateKeyPassphrase}})&strictHostKeyChecking={{?strictHostKeyChecking}}&useUserKnownHostsFile={{?useUserKnownHostsFile}}&username=RAW({{?username}})"

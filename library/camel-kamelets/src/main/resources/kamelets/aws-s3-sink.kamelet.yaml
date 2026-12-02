@@ -32,7 +32,16 @@ metadata:
 spec:
   definition:
     title: "AWS S3 Sink"
-    description: Upload data to an Amazon S3 Bucket.
+    description: |-
+      Uploads each message as a file (object) to an Amazon S3 bucket, under a key (file name) taken from a header, the `keyName` option, or a generated ID.
+
+      Use it to store data in S3 for other systems or for archiving, such as exported records, received documents or events. To collect many small messages into a few large files, use `aws-s3-streaming-upload-sink`.
+
+      Input: the body is the content of the file, as text, bytes, a stream or a file. Text is turned into bytes before the upload, and the `Content-Type` header is set to `application/octet-stream`. A file is passed on as it is, and so is a stream, unless stream caching is turned off. Turn structured data such as a Map into JSON text first, for example with `json-serialize-action`. The optional `file` header (or `ce-file`) is the key, the path of the file in the bucket, such as `orders/order-1.json`. Without it, and without `keyName`, the key is a generated unique ID. The optional `CamelAwsS3ContentType` header sets the content type of the file; the `Content-Type` header is not used, and without it the file is stored as `application/octet-stream`.
+
+      Output: the body is the content of the file, as bytes when it was text, and the `Content-Type` header is `application/octet-stream`. The `CamelAwsS3Key` and `CamelAwsS3ETag` headers give the key and the ETag of the uploaded file.
+
+      Good to know: a file with the same key is replaced without warning, unless `conditionalWritesEnabled` is true: then the upload of a key that exists already fails. When `keyName` is set, the `file` header is ignored and every message replaces the same file. To copy files from `aws-s3-source` under their own names, set the `file` header from its `CamelAwsS3Key` header first. It also works with S3-compatible storage, such as MinIO, through `overrideEndpoint`, `uriEndpointOverride` and `forcePathStyle`. To encrypt the files with a key of AWS KMS, as a bucket policy may require, set `useAwsKMS` and `awsKMSKeyId`; `storageClass` sets their storage class. One upload takes at most 5 GB; for larger files, set `multiPartUpload` to true, and each file of `partSize` or more is uploaded in parts. To reach AWS through an HTTP proxy, set `proxyHost` and `proxyPort`, and set `proxyProtocol` to `HTTP` for a proxy that takes plain HTTP, such as Squid. Headers that start with `CamelAwsS3`, except `CamelAwsS3ContentType` and `CamelAwsS3StorageClass`, are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - bucketNameOrArn
       - region
@@ -40,76 +49,148 @@ spec:
     properties:
       bucketNameOrArn:
         title: Bucket Name
-        description: The S3 Bucket name or Amazon Resource Name (ARN).
+        description: The name of the bucket, such as `my-bucket`, or its ARN (Amazon Resource Name), such as `arn:aws:s3:::my-bucket`.
+        example: my-bucket
         type: string
       accessKey:
         title: Access Key
-        description: The access key obtained from AWS.
+        description: The access key ID of an IAM user, which you create in the AWS console under IAM, Users, Security credentials. Use it together with `secretKey`. Leave both out when `useDefaultCredentialsProvider` or `useProfileCredentialsProvider` is true.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       secretKey:
         title: Secret Key
-        description: The secret key obtained from AWS.
+        description: The secret access key that belongs to `accessKey`. The AWS console shows it only once, when the access key is created.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       region:
         title: AWS Region
-        description: The AWS region to access.
+        description: The AWS region of the bucket, as a region code such as `eu-west-1` or `us-east-1`.
+        example: eu-west-1
         type: string
         enum: ["ap-south-1", "eu-south-1", "us-gov-east-1", "me-central-1", "ca-central-1", "eu-central-1", "us-iso-west-1", "us-west-1", "us-west-2", "af-south-1", "eu-north-1", "eu-west-3", "eu-west-2", "eu-west-1", "ap-northeast-3", "ap-northeast-2", "ap-northeast-1", "me-south-1", "sa-east-1", "ap-east-1", "cn-north-1", "us-gov-west-1", "ap-southeast-1", "ap-southeast-2", "us-iso-east-1", "ap-southeast-3", "us-east-1", "us-east-2", "cn-northwest-1", "us-isob-east-1", "aws-global", "aws-cn-global", "aws-us-gov-global", "aws-iso-global", "aws-iso-b-global"]
       autoCreateBucket:
         title: Autocreate Bucket
-        description: Specifies to automatically create the S3 bucket.
+        description: If true, the bucket is created when it does not exist. The credentials need the permission to create buckets.
         type: boolean
         default: false
       useDefaultCredentialsProvider:
         title: Default Credentials Provider
-        description: If true, the S3 client loads credentials through a default credentials provider. If false, it uses the basic authentication method (access key and secret key).
+        description: "If true, the credentials are found in the environment instead of in `accessKey` and `secretKey`: the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment variables, the `~/.aws/credentials` file, or the IAM role of the EC2 instance, ECS task or Kubernetes pod the integration runs on."
         type: boolean
         default: false
       useProfileCredentialsProvider:
         title: Profile Credentials Provider
-        description: Set whether the S3 client should expect to load credentials through a profile credentials provider.
+        description: If true, the credentials are read from a named profile in the AWS credentials file (`~/.aws/credentials`), as the AWS CLI does. Name the profile in `profileCredentialsName`.
         type: boolean
         default: false
       useSessionCredentials:
         title: Session Credentials
-        description: Set whether the S3 client should expect to use Session Credentials. This is useful in situation in which the user needs to assume a IAM role for doing operations in S3.
+        description: "If true, it logs in with temporary credentials: `accessKey`, `secretKey` and `sessionToken`, such as the ones AWS STS gives when you assume an IAM role."
         type: boolean
         default: false
       profileCredentialsName:
         title: Profile Credentials Name
-        description: If using a profile credentials provider this parameter sets the profile name.
+        description: The name of the profile in the AWS credentials file. Only used when `useProfileCredentialsProvider` is true; when it is not set, the default profile is used.
+        example: production
         type: string
       sessionToken:
         title: Session Token
-        description: Amazon AWS Session Token used when the user needs to assume a IAM role.
+        description: The session token of temporary credentials, which comes with their access key and secret key, for example from AWS STS when you assume an IAM role. Only used when `useSessionCredentials` is true.
         type: string
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       uriEndpointOverride:
         title: Overwrite Endpoint URI
-        description: The overriding endpoint URI. To use this option, you must also select the `overrideEndpoint` option.
+        description: The address to connect to instead of AWS, as a URL such as `http://localhost:4566` for LocalStack. Only used when `overrideEndpoint` is true.
+        example: http://localhost:4566
         type: string
       overrideEndpoint:
         title: Endpoint Overwrite
-        description: Select this option to override the endpoint URI. To use this option, you must also provide a URI for the `uriEndpointOverride` option.
+        description: If true, it connects to the address in `uriEndpointOverride` instead of to AWS. Use it for a local stand-in of AWS such as LocalStack, or for S3-compatible storage such as MinIO.
         type: boolean
         default: false
       forcePathStyle:
         title: Force Path Style
-        description: Forces path style when accessing AWS S3 buckets.
+        description: If true, the bucket name is put in the path of the address (`https://host/my-bucket/key`) instead of in the host name (`https://my-bucket.host/key`). S3-compatible storage such as MinIO often needs it.
         type: boolean
         default: false
       keyName:
         title: Key Name
-        description: The key name for saving an element in the bucket.
+        description: The key (the path of the file in the bucket) to write every message to, such as `reports/latest.csv`. When it is set, the `file` header is not used and each message replaces the file of the previous one. When it is not set, the key comes from the `file` header, or is a generated unique ID.
+        example: reports/latest.csv
         type: string
+      useAwsKMS:
+        title: Use AWS KMS
+        description: "If true, each file is encrypted in S3 with a key of AWS KMS (SSE-KMS): the key in `awsKMSKeyId`. Use it when the bucket policy requires SSE-KMS, or a key of your own. The credentials need the permission to use the key (`kms:GenerateDataKey`), and readers of the files the permission to decrypt with it (`kms:Decrypt`). Without `awsKMSKeyId`, it has no effect."
+        type: boolean
+      awsKMSKeyId:
+        title: AWS KMS Key ID
+        description: The KMS key to encrypt the files with, as its key ID, such as `1234abcd-12ab-34cd-56ef-1234567890ab`, or its ARN, such as `arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab`. Use the ARN for a key of another AWS account. Only used when `useAwsKMS` is true.
+        example: arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab
+        type: string
+        pattern: "^[A-Za-z0-9:/_-]+$"
+      useSSES3:
+        title: Use SSE-S3
+        description: If true, the upload asks S3 to encrypt each file with keys that S3 manages (SSE-S3, `AES256`), in the `x-amz-server-side-encryption` header that some bucket policies require. S3 encrypts new files this way anyway, unless the bucket is set to another encryption. Do not combine it with `useAwsKMS`.
+        type: boolean
+      storageClass:
+        title: Storage Class
+        description: "The storage class of the files: `STANDARD`, `STANDARD_IA`, `ONEZONE_IA`, `INTELLIGENT_TIERING`, `GLACIER_IR`, `GLACIER`, `DEEP_ARCHIVE` or `REDUCED_REDUNDANCY`. A file in `GLACIER` or `DEEP_ARCHIVE` must be restored before it can be read. When it is not set, the files are stored as `STANDARD`. A `CamelAwsS3StorageClass` header on the message takes precedence."
+        example: STANDARD_IA
+        type: string
+        pattern: "^[A-Z_]+$"
+      proxyHost:
+        title: Proxy Host
+        description: The host name or IP address of an HTTP proxy to send the calls to AWS through, such as the proxy of a company network. Used only together with `proxyPort`. When it is not set, the calls go straight to AWS.
+        type: string
+        pattern: "^[A-Za-z0-9._-]+$"
+        example: proxy.example.com
+      proxyPort:
+        title: Proxy Port
+        description: The port of the proxy in `proxyHost`, such as `3128` for Squid. Used only together with `proxyHost`.
+        type: integer
+        example: 3128
+      proxyProtocol:
+        title: Proxy Protocol
+        description: "How to talk to the proxy itself: `HTTP` or `HTTPS`. It is not the protocol of the calls to AWS, which stay encrypted, as the proxy only passes them on. When it is not set, it is `HTTPS`, which needs a proxy that takes TLS connections. Most company proxies, such as Squid, take plain HTTP: set `HTTP` for them. With the wrong one, every call fails, for example with `Unsupported or unrecognized SSL message`."
+        type: string
+        enum: ["HTTP", "HTTPS"]
+        example: HTTP
+      multiPartUpload:
+        title: Multipart Upload
+        description: If true, a file of `partSize` bytes or more is uploaded in parts (an S3 multipart upload), one request per part, and S3 joins the parts into one file. Smaller files are uploaded in one request, as without it. Use it for files over 5 GB, which S3 does not take in one request. If the upload fails, it is aborted, so that S3 discards the parts sent so far, and the message fails. When it is not set, every file is uploaded in one request.
+        type: boolean
+      partSize:
+        title: Part Size
+        description: "The size of each part of a multipart upload, in bytes, such as `104857600` for 100 MB; the last part takes the rest. It is also the size from which a file is uploaded in parts. S3 takes parts of at least 5 MB (`5242880`), except the last one: with smaller parts, all the parts are sent and the upload then fails with `EntityTooSmall`. S3 takes at most 10,000 parts per file. Only used when `multiPartUpload` is true. When it is not set, it is 25 MB (`26214400`)."
+        example: 104857600
+        type: integer
+      conditionalWritesEnabled:
+        title: Conditional Writes
+        description: If true, a file is uploaded only when its key does not exist yet in the bucket (`If-None-Match`), so an existing file is never replaced. The upload of a key that exists fails with `PreconditionFailed` (status 412), and the message fails. Together with `keyName`, only the first message is stored. When it is not set, an existing file is replaced.
+        type: boolean
+  dataTypes:
+    in:
+      default: binary
+      types:
+        binary:
+          format: "application-octet-stream"
+          description: "The content of the file, as bytes. A file, and a stream while stream caching is on, are passed on as they are."
+          mediaType: application/octet-stream
+      headers:
+        file:
+          title: File Name
+          description: The key of the file in the bucket, such as `orders/order-1.json`. `ce-file` works too. Not used when the `keyName` option is set; without both, the key is a generated unique ID.
+          type: string
+        CamelAwsS3ContentType:
+          title: Content Type
+          description: The content type to store with the file, such as `application/json`. Without it, the file is stored as `application/octet-stream`.
+          type: string
   dependencies:
     - "camel:aws2-s3"
     - "camel:kamelet"
@@ -117,6 +198,9 @@ spec:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelAwsS3*
+            excludePattern: "CamelAwsS3(ContentType|StorageClass)"
         - choice:
             precondition: true
             when:
@@ -152,4 +236,4 @@ spec:
                                 simple:
                                   expression: "${exchangeId}"
         - to:
-            uri: "aws2-s3:{{bucketNameOrArn}}?accessKey=RAW({{?accessKey}})&autoCreateBucket={{autoCreateBucket}}&forcePathStyle={{forcePathStyle}}&keyName={{?keyName}}&overrideEndpoint={{overrideEndpoint}}&profileCredentialsName={{?profileCredentialsName}}&region={{region}}&secretKey=RAW({{?secretKey}})&sessionToken=RAW({{?sessionToken}})&uriEndpointOverride={{?uriEndpointOverride}}&useDefaultCredentialsProvider={{useDefaultCredentialsProvider}}&useProfileCredentialsProvider={{useProfileCredentialsProvider}}&useSessionCredentials={{useSessionCredentials}}"
+            uri: "aws2-s3:{{bucketNameOrArn}}?accessKey=RAW({{?accessKey}})&autoCreateBucket={{autoCreateBucket}}&forcePathStyle={{forcePathStyle}}&keyName={{?keyName}}&overrideEndpoint={{overrideEndpoint}}&profileCredentialsName={{?profileCredentialsName}}&region={{region}}&secretKey=RAW({{?secretKey}})&sessionToken=RAW({{?sessionToken}})&uriEndpointOverride={{?uriEndpointOverride}}&useDefaultCredentialsProvider={{useDefaultCredentialsProvider}}&useProfileCredentialsProvider={{useProfileCredentialsProvider}}&useSessionCredentials={{useSessionCredentials}}&useAwsKMS={{?useAwsKMS}}&awsKMSKeyId={{?awsKMSKeyId}}&useSSES3={{?useSSES3}}&storageClass={{?storageClass}}&proxyHost={{?proxyHost}}&proxyPort={{?proxyPort}}&proxyProtocol={{?proxyProtocol}}&multiPartUpload={{?multiPartUpload}}&partSize={{?partSize}}&conditionalWritesEnabled={{?conditionalWritesEnabled}}"

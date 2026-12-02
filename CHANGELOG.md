@@ -2,10 +2,85 @@
 
 ## [Unreleased](https://github.com/apache/camel-kamelets/tree/HEAD)
 
-[Full Changelog](https://github.com/apache/camel-kamelets/compare/v4.23.0...HEAD)
+[Full Changelog](https://github.com/apache/camel-kamelets/compare/v4.22.2...HEAD)
+
+**Implemented enhancements:**
+
+- crypto-encrypt-action, crypto-decrypt-action - remove CamelCrypto\* headers, mode only CBC [\#3388](https://github.com/apache/camel-kamelets/issues/3388)
+- crypto-encrypt-action and crypto-decrypt-action: allow the CBC mode with a random initialization vector [\#3246](https://github.com/apache/camel-kamelets/issues/3246)
+- extract-field-action: by default a string field comes out as a quoted JSON value, and trimField: true keeps Content-Type application/json [\#3088](https://github.com/apache/camel-kamelets/issues/3088)
+- Audit follow-up: mqtt-source and mqtt-sink use the deprecated camel-paho \(MQTT v3\) [\#2890](https://github.com/apache/camel-kamelets/issues/2890)
+
+**Fixed bugs:**
+
+- http-sink: do not send the Authorization header of the incoming message, the login comes from the options [\#3244](https://github.com/apache/camel-kamelets/issues/3244)
+- Kamelets: wrap credential options in RAW\(\) where they go into an endpoint address [\#3242](https://github.com/apache/camel-kamelets/issues/3242)
+- Sink and action Kamelets: remove the component headers of the incoming message first, so the options decide what the Kamelet does [\#3240](https://github.com/apache/camel-kamelets/issues/3240)
+- spring-rabbitmq-source/sink - check broker certificate and host name with amqps [\#3210](https://github.com/apache/camel-kamelets/issues/3210)
+- AWS S3 event sources - preserve object names as literal data [\#3189](https://github.com/apache/camel-kamelets/issues/3189)
 
 **Closed issues:**
 
+- Docs: a Kamelet user guide and testing guide, and remove the Pipe examples [\#3393](https://github.com/apache/camel-kamelets/issues/3393)
+- xpath-filter-action: a namespaces option for XML with more than one namespace [\#3390](https://github.com/apache/camel-kamelets/issues/3390)
+- Elasticsearch and OpenSearch Kamelets: TLS options, login and vector search tests, \_id in the search output, words-only search [\#3384](https://github.com/apache/camel-kamelets/issues/3384)
+- New websocket-source and websocket-sink Kamelets: receive from and send to a WebSocket server [\#3377](https://github.com/apache/camel-kamelets/issues/3377)
+- New elasticsearch-search-action and opensearch-search-action Kamelets: search an index as a step of a route [\#3376](https://github.com/apache/camel-kamelets/issues/3376)
+- New xpath-filter-action Kamelet: keep the XML messages that match an XPath expression [\#3375](https://github.com/apache/camel-kamelets/issues/3375)
+- New pgp-encrypt-action and pgp-decrypt-action Kamelets: OpenPGP encryption and signing of files exchanged with partners [\#3374](https://github.com/apache/camel-kamelets/issues/3374)
+- New debezium-mysql-source and debezium-sqlserver-source Kamelets: the changes of MySQL and SQL Server tables as they happen [\#3373](https://github.com/apache/camel-kamelets/issues/3373)
+- New ai-tool-source Kamelet: offer a flow as a tool for AI agents and MCP clients [\#3362](https://github.com/apache/camel-kamelets/issues/3362)
+- New openai-chat-action Kamelet: ask a chat model \(OpenAI or any OpenAI-compatible server\) [\#3361](https://github.com/apache/camel-kamelets/issues/3361)
+- New debezium-postgresql-source Kamelet: the changes of PostgreSQL tables as they happen \(change data capture\) [\#3360](https://github.com/apache/camel-kamelets/issues/3360)
+- JMS source Kamelets: answer only to the JMSReplyTo of the incoming message [\#3344](https://github.com/apache/camel-kamelets/issues/3344)
+- New soap-source and soap-action Kamelets: expose a WSDL as a SOAP facade, and call a SOAP service, without generated classes [\#3335](https://github.com/apache/camel-kamelets/issues/3335)
+- New aws-eventbridge-source Kamelet, the pair of aws-eventbridge-sink [\#3334](https://github.com/apache/camel-kamelets/issues/3334)
+- New mllp-source and mllp-sink Kamelets \(HL7 v2 over MLLP\) [\#3333](https://github.com/apache/camel-kamelets/issues/3333)
+- New smb-source and smb-sink Kamelets \(Windows / Samba file shares\) [\#3332](https://github.com/apache/camel-kamelets/issues/3332)
+- New kafka-share-source Kamelet \(Kafka share groups, KIP-932\) [\#3331](https://github.com/apache/camel-kamelets/issues/3331)
+- New xslt-action and xml-schema-validator-action Kamelets [\#3330](https://github.com/apache/camel-kamelets/issues/3330)
+- New jms-apache-activemq-source and jms-apache-activemq-sink Kamelets \(ActiveMQ Classic\) [\#3329](https://github.com/apache/camel-kamelets/issues/3329)
+- New csv-deserialize-action and csv-serialize-action Kamelets [\#3328](https://github.com/apache/camel-kamelets/issues/3328)
+- New protobuf-message-action Kamelet: JSON to a Protobuf message from a .proto schema, for kafka-sink with schemaFormat protobuf [\#3326](https://github.com/apache/camel-kamelets/issues/3326)
+- Kamelets on services or components that are being retired: MinIO, IBM Watson NLU, Timestream, Bedrock Agents Classic, Jira OAuth 1.0a [\#3311](https://github.com/apache/camel-kamelets/issues/3311)
+- GitHub pull request, comment and tag sources make GitHub API requests for each message when they write the JSON [\#3291](https://github.com/apache/camel-kamelets/issues/3291)
+- Citrus tests: disabled, weak and flaky Kamelet tests [\#3288](https://github.com/apache/camel-kamelets/issues/3288)
+- Kamelet options waiting on a Camel change [\#3280](https://github.com/apache/camel-kamelets/issues/3280)
+- Kafka Kamelets: the rest of the schema registry support \(protobuf, kafka-batch-source, registry login, Apicurio with JSON\) [\#3279](https://github.com/apache/camel-kamelets/issues/3279)
+- Citrus tests for the 148 Kamelets that have none [\#3261](https://github.com/apache/camel-kamelets/issues/3261)
+- rest-openapi-sink, ogcapi-features-action and azure-functions-sink: do not send the Authorization header of the incoming message, and take login options [\#3257](https://github.com/apache/camel-kamelets/issues/3257)
+- Remove the deprecated Apicurio Registry Kafka Kamelets [\#3254](https://github.com/apache/camel-kamelets/issues/3254)
+- Validator: every Kamelet declares spec.dataTypes for its own side [\#3250](https://github.com/apache/camel-kamelets/issues/3250)
+- azure-functions-sink: always send the function key in the x-functions-key header [\#3248](https://github.com/apache/camel-kamelets/issues/3248)
+- Upgrade notes for the Kamelets in Camel 4.24, for the Camel upgrade guide [\#3190](https://github.com/apache/camel-kamelets/issues/3190)
+- Kafka Kamelets: a schema registry vendor option that configures the registry for the user [\#3183](https://github.com/apache/camel-kamelets/issues/3183)
+- Schema registry Kamelets: deprecate the Apicurio ones, and support the Confluent Schema Registry? [\#3182](https://github.com/apache/camel-kamelets/issues/3182)
+- Remove the deprecated http-secured-\* and jms-pooled-apache-artemis-\* Kamelets [\#3180](https://github.com/apache/camel-kamelets/issues/3180)
+- Component options the Kamelets do not expose [\#3170](https://github.com/apache/camel-kamelets/issues/3170)
+- aws-sqs-source and aws-ddb-streams-source: the CloudEvent source is not a receipt handle [\#3163](https://github.com/apache/camel-kamelets/issues/3163)
+- Proposal: Kamelets to deprecate, merge or remove [\#3162](https://github.com/apache/camel-kamelets/issues/3162)
+- Consolidate the kafka kamelets [\#3144](https://github.com/apache/camel-kamelets/issues/3144)
+- KameletsCatalog: load the Kamelets on demand, without a class path scan \(camel catalog kamelet takes 720 ms\) [\#3133](https://github.com/apache/camel-kamelets/issues/3133)
+- Declare the in and out data types \(spec.dataTypes\) on the Kamelets that have none [\#3117](https://github.com/apache/camel-kamelets/issues/3117)
+- Release Camel Kamelets 4.22.2 [\#3115](https://github.com/apache/camel-kamelets/issues/3115)
+- Create more log kamelets [\#2504](https://github.com/apache/camel-kamelets/issues/2504)
+- a Kamelet to create embeddings with Camel Langchain4j Embedding component, relying on OpenAI Embedding Model [\#2324](https://github.com/apache/camel-kamelets/issues/2324)
+- a Kamelet to create embeddings with Camel Langchain4j Embedding component, relying on HugginFace Embedding Model [\#2323](https://github.com/apache/camel-kamelets/issues/2323)
+- Create Langchain4j Kamelets specific to certain Models [\#2247](https://github.com/apache/camel-kamelets/issues/2247)
+- Http/Https Kamelet: Expose cookieManagementDisabled parameter [\#2042](https://github.com/apache/camel-kamelets/issues/2042)
+- AWS S3 cdc Source Kamelet, provide in memory idempotency [\#1931](https://github.com/apache/camel-kamelets/issues/1931)
+- Make Kamelet Catalog examples to use Camel JBang [\#1431](https://github.com/apache/camel-kamelets/issues/1431)
+- Add Knative Functions Sink Kamelet [\#815](https://github.com/apache/camel-kamelets/issues/815)
+- Action Kamelets in catalog documentation are missing examples of input and output payloads [\#464](https://github.com/apache/camel-kamelets/issues/464)
+- Kamelet Catalog Website - Add some more information [\#328](https://github.com/apache/camel-kamelets/issues/328)
+
+## [v4.22.2](https://github.com/apache/camel-kamelets/tree/v4.22.2) (2026-11-05)
+
+[Full Changelog](https://github.com/apache/camel-kamelets/compare/v4.23.0...v4.22.2)
+
+**Closed issues:**
+
+- Parser actions: size limit is checked only after the whole file is read [\#3121](https://github.com/apache/camel-kamelets/issues/3121)
 - Release Camel-Kamelets 4.23.0 [\#3100](https://github.com/apache/camel-kamelets/issues/3100)
 
 ## [v4.23.0](https://github.com/apache/camel-kamelets/tree/v4.23.0) (2026-10-20)

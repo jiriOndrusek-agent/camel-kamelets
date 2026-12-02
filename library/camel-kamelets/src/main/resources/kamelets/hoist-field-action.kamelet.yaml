@@ -20,6 +20,7 @@ metadata:
   name: hoist-field-action
   labels:
     camel.apache.org/kamelet.type: "action"
+    camel.apache.org/kamelet.verified: "true"
   annotations:
     camel.apache.org/kamelet.support.level: "Stable"
     camel.apache.org/catalog.version: "4.24.0-SNAPSHOT"
@@ -30,17 +31,47 @@ metadata:
 spec:
   definition:
     title: "Hoist Field Action"
-    description: "Wrap data in a single field."
+    description: |-
+      Wraps the body of each message in a new JSON object, as the value of the one field you name.
+
+      Use it to nest the whole message under one name, for example to turn `{"id":1}` into `{"order":{"id":1}}` for a system that expects that shape. To do the opposite, and take the value out of a field, use `extract-field-action`.
+
+      Input: any body. JSON is nested as a JSON object or array when it is parsed JSON (a Map or a Jackson `JsonNode`), or JSON text with the `Content-Type` header `application/json`. Any other text, including JSON text with another `Content-Type`, becomes a text value: `hello` gives `{"order":"hello"}`.
+
+      Output: the body is the new JSON object, as JSON text in bytes, and the `Content-Type` header is set to `application/json`.
     required:
       - field
     properties:
       field:
         title: Field
-        description: The name of the field that will contain the event.
+        description: The name of the field that holds the body in the new JSON object.
         type: string
+        example: order
     type: object
+  dataTypes:
+    # No 'default:' here on purpose: the Content-Type header decides how a text body is nested (JSON
+    # text with application/json, a text value otherwise), and a default would set that header for
+    # every body. See #3117.
+    in:
+      headers:
+        Content-Type:
+          title: Content Type
+          description: When it is `application/json`, JSON text in the body is nested as JSON. Otherwise text is nested as a text value.
+          type: string
+    out:
+      default: json
+      headers:
+        Content-Type:
+          title: Content Type
+          description: Always `application/json`.
+          type: string
+      types:
+        json:
+          format: "application-json"
+          description: "The new JSON object, as JSON text in bytes."
+          mediaType: application/json
   dependencies:
-  - "camel:jackson"
+  - "camel:jackson3"
   - "camel:kamelet"
   - "camel:kafka"
   template:
@@ -55,7 +86,7 @@ spec:
                 steps:
                   - unmarshal:
                       json:
-                        unmarshalType: com.fasterxml.jackson.databind.JsonNode
+                        unmarshalType: tools.jackson.databind.JsonNode
         - setProperty:
             name: field
             expression:
@@ -65,7 +96,7 @@ spec:
             ref: org.apache.camel.component.kafka.transform.HoistField
         - marshal:
             json:
-              unmarshalType: com.fasterxml.jackson.databind.JsonNode
+              unmarshalType: tools.jackson.databind.JsonNode
         - setHeader:
             name: Content-Type
             expression:

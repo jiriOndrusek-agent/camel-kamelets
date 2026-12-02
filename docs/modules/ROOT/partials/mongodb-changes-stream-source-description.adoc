@@ -2,45 +2,147 @@
 
 === Authentication methods
 
-This Kamelet connects to Mongodb Changes Stream using:
+This Kamelet connects to MongoDB with:
 
-- Database-specific connection credentials
-- Username and password authentication
-- Connection URL/string configuration
+- `hosts`, with username and password authentication (optional) for a user defined in the `admin` database, and
+  TLS on by default (`ssl`); set `ssl` to false for a MongoDB without TLS
+- or a MongoDB connection string (`connectionString`), such as the `mongodb+srv://` string of MongoDB Atlas; see
+  below
 
 === Output format
 
-The Kamelet monitors Mongodb Changes Stream for changes and produces the data in JSON format.
+The Kamelet watches a collection with a MongoDB change stream, and sends one message for each change made after it starts, as JSON text: the new document for an insert or a replace, the whole document for an update (see below), and an object with the `_id` for a delete. The `CamelMongoDbStreamOperationType` header says which kind of change it is.
+
+Change streams need a replica set or a sharded cluster.
+
+=== Restarts
+
+The Kamelet does not save where it stopped. Each time it starts, it sends only the changes made from then on, so the
+changes made while it is stopped, such as during a restart or an upgrade, are never sent. A system that must not miss a
+change has to catch up from the collection itself after a restart.
+
+The collection must exist when the Kamelet starts. Otherwise the Kamelet fails to start with
+`Collection ... does not exist on the database and createCollection is false`.
+
+=== The document of an update
+
+MongoDB records an update as the fields that changed, not as the document. The `fullDocument` option says what the
+Kamelet sends as the body for an update:
+
+[width="100%",cols="1,3",options="header"]
+|===
+| `fullDocument` | Body for an update
+| `updateLookup` (default)
+| The whole document, read again from the collection when the change is sent. It can already hold later changes:
+  after three quick updates of `qty` to 2, 3 and 4, all three messages can show `qty` 4. It is `null` when the
+  document was deleted meanwhile. This costs MongoDB one more read for each update.
+| `default`
+| `null`. Only the `_id` header says which document changed.
+| `whenAvailable`
+| The document as it was right after this update, on a collection with change stream post-images turned on (see
+  below); `null` on another collection.
+| `required`
+| As `whenAvailable`, but on a collection without post-images, the Kamelet retries the update every second and sends
+  no later change.
+|===
+
+Inserts, replaces and deletes are sent the same with any value. A `streamFilter` on a field under `fullDocument`
+matches an update only when the body of the update is a document, so never with `default`.
+
+With `updateLookup`, an update whose document and changed fields are together larger than about 16 MB cannot be sent
+(MongoDB fails with `BSONObjectTooLarge`): the Kamelet retries it every second and sends no later change. Use
+`default` for a collection with such documents.
+
+To send each update with the document as it was right after that update, turn on post-images for the collection, as
+a user allowed to run `collMod`:
+
+[source,javascript]
+----
+db.runCommand({ collMod: "orders", changeStreamPreAndPostImages: { enabled: true } })
+----
+
+and set `fullDocument` to `whenAvailable`:
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:mongodb-changes-stream-source"
+      parameters:
+        hosts: "mongo1.example.com:27017,mongo2.example.com:27017"
+        database: "shop"
+        collection: "orders"
+        username: "mongouser"
+        password: "mongopass"
+        fullDocument: "whenAvailable"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+With post-images turned on, MongoDB saves a copy of the document for each update in its `config.system.preimages`
+collection, which takes disk space until MongoDB removes it.
 
 === Configuration
 
 The Kamelet requires database connection parameters:
 
-- Database connection URL/server information
-- Username and password for authentication
-- Query or monitoring configuration
+- `hosts` (the members of the replica set, as `host:port`) or `connectionString`
+- `database` and `collection`: the collection to watch
+- `streamFilter` (optional): a `$match` stage that chooses the changes to send
+- `fullDocument` (optional): what the body is for an update; by default the whole document
 
 === Usage example
 
-```yaml
-apiVersion: camel.apache.org/v1alpha1
-kind: KameletBinding
-metadata:
-  name: mongodb-changes-stream-source-binding
-spec:
-  source:
-    ref:
-      kind: Kamelet
-      apiVersion: camel.apache.org/v1alpha1
-      name: mongodb-changes-stream-source
-    properties:
-      serverName: "database-server"
-      username: "{{username}}"
-      password: "{{password}}"
-      databaseName: "mydb"
-  sink:
-    ref:
-      kind: Service
-      apiVersion: v1
-      name: my-service
-```
+The route below logs each document inserted into the `orders` collection.
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:mongodb-changes-stream-source"
+      parameters:
+        hosts: "mongo1.example.com:27017,mongo2.example.com:27017"
+        database: "shop"
+        collection: "orders"
+        username: "mongouser"
+        password: "mongopass"
+        streamFilter: "{ '$match': { 'operationType': 'insert' } }"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+=== Connecting with a connection string
+
+Set either `hosts` or `connectionString`. Use `connectionString` to connect to MongoDB Atlas with its
+`mongodb+srv://` string, to log in as a user defined in a database other than `admin` (with `authSource`), or to give
+other settings of the MongoDB connection string, such as `replicaSet` or `tls`. When it is set, `hosts`, `username`,
+`password`, `ssl` and `sslValidationEnabled` are not used, and TLS is used as the string says: always with
+`mongodb+srv://`, and with `mongodb://` only when it has `tls=true`.
+
+Write `@`, `/`, `:` and `%` in the user name or the password as `%40`, `%2F`, `%3A` and `%25`. The connection string
+holds the password, so keep it in a secret, like the `password` option.
+
+With MongoDB Atlas, copy the string from the Connect dialog of the cluster:
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:mongodb-changes-stream-source"
+      parameters:
+        connectionString: "mongodb+srv://myuser:mypassword@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority"
+        database: "shop"
+        collection: "orders"
+      steps:
+        - to:
+            uri: "kamelet:log-sink"
+----
+
+For a user defined in the `shop` database, on a MongoDB without TLS:
+
+[source,yaml,subs='+attributes,macros']
+----
+connectionString: "mongodb://shopuser:shoppass@mongo1.example.com:27017,mongo2.example.com:27017/?authSource=shop&replicaSet=rs0"
+----

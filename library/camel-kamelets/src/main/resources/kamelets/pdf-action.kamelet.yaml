@@ -27,10 +27,20 @@ metadata:
     camel.apache.org/kamelet.namespace: "Transformation"
   labels:
     camel.apache.org/kamelet.type: "action"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "PDF Action"
-    description: Create a PDF.
+    description: |-
+      Turns the text of each message into a PDF document, with one font, font size and page size for the whole text.
+
+      Use it to produce a simple printable document, such as a receipt, a report or a log, that is then stored as a file or sent by email. To lay out the text first, put a template action before it, such as `mustache-template-action`.
+
+      Input: the body is the text to write, as text. Each line of the text starts a new line in the PDF, and a new page starts when a page is full.
+
+      Output: the body is the PDF document, as bytes, and the `Content-Type` header is set to `application/octet-stream`. The other headers are kept.
+
+      Good to know: long lines are not wrapped; they run past the right edge of the page. Set `font` to one of the names its description lists, such as `HELVETICA`, the default. Headers that start with `CamelPdf` are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - font
       - fontSize
@@ -39,19 +49,36 @@ spec:
     properties:
       font:
         title: Font
-        description: The font to use while generating the PDF. One of Courier, Courier-Bold, Courier-Oblique, Courier-BoldOblique, Helvetica, Helvetica-Bold, Helvetica-Oblique, Helvetica-BoldOblique, Times-Roman, Times-Bold, Times-Italic, Times-BoldItalic, Symbol, ZapfDingbats
+        description: "The font of the whole text, one of the standard PDF fonts: `COURIER`, `COURIER_BOLD`, `COURIER_OBLIQUE`, `COURIER_BOLD_OBLIQUE`, `HELVETICA`, `HELVETICA_BOLD`, `HELVETICA_OBLIQUE`, `HELVETICA_BOLD_OBLIQUE`, `TIMES_ROMAN`, `TIMES_BOLD`, `TIMES_ITALIC`, `TIMES_BOLD_ITALIC`, `SYMBOL` or `ZAPF_DINGBATS`. Write the name in capitals with underscores: `Helvetica` or `Times-Roman` fails each message."
         type: string
-        default: Helvetica
+        default: HELVETICA
+        example: "HELVETICA"
       fontSize:
         title: Font Size
-        description: The Font size to use while generating the PDF
+        description: "The size of the text, in points, such as `12` or `10.5`. 72 points make one inch."
         type: string
         default: 14.0
       pageSize:
         title: Page Size
-        description: The Page size to use while generating the PDF. One of LETTER, LEGAL, A0, A1, A2, A3, A4, A5, A6
+        description: "The size of the pages: `A0` to `A6` (`A4` is 210 by 297 millimetres), `LETTER` (8.5 by 11 inches) or `LEGAL` (8.5 by 14 inches)."
         type: string
         default: A4
+        enum: ["LETTER", "LEGAL", "A0", "A1", "A2", "A3", "A4", "A5", "A6"]
+  dataTypes:
+    in:
+      default: text
+      types:
+        text:
+          format: "text-plain"
+          description: "The text to write."
+          mediaType: text/plain
+    out:
+      default: binary
+      types:
+        binary:
+          format: "application-octet-stream"
+          description: "The PDF document, as bytes."
+          mediaType: application/octet-stream
   dependencies:
   - "camel:pdf"
   - "camel:kamelet"
@@ -59,5 +86,7 @@ spec:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelPdf*
         - to:
             uri: "pdf://create?font={{font}}&fontSize={{fontSize}}&pageSize={{pageSize}}"

@@ -20,6 +20,7 @@ metadata:
   name: elasticsearch-index-sink
   labels:
     camel.apache.org/kamelet.type: "sink"
+    camel.apache.org/kamelet.verified: "true"
   annotations:
     camel.apache.org/kamelet.support.level: "Stable"
     camel.apache.org/catalog.version: "4.24.0-SNAPSHOT"
@@ -30,7 +31,16 @@ metadata:
 spec:
   definition:
     title: "ElasticSearch Index Sink"
-    description: Stores JSON-formatted data into ElasticSearch.
+    description: |-
+      Stores each message, a JSON object, as a document in an index of Elasticsearch, so that it can be searched.
+
+      Use it to make records searchable, such as orders, log entries or products, or to feed dashboards in Kibana. For OpenSearch, use `opensearch-index-sink`.
+
+      Input: the body is the document, as JSON text, such as `{"order": 42, "status": "shipped"}`. The optional `indexId` header (or `ce-indexid`) is the id of the document: a document with the same id is replaced. Without it, Elasticsearch makes up a new id, so each message adds a new document. The optional `indexName` header (or `ce-indexname`) is the index to write to, instead of the `indexName` option.
+
+      Output: when it is used inside a route, the body afterwards is the id of the document, as text. The `Content-Type` header is set to `application/json`.
+
+      Good to know: a body that is not JSON fails the message, and so does a message with no index, from the option or the header. It connects with TLS by default (`enableSSL`). For a cluster whose certificate is self-signed, or signed by a private certificate authority (CA), give the certificate of that CA in `certificate`; without it, the message fails with `PKIX path building failed`. When Elasticsearch does not answer, the message fails after 30 seconds; `connectionTimeout` and `socketTimeout` change that. Headers that start with `CamelElasticsearch` are removed from the message first, so they cannot change what the Kamelet does.
     required:
       - clusterName
       - hostAddresses
@@ -38,51 +48,98 @@ spec:
     properties:
       user:
         title: Username
-        description: The username to connect to ElasticSearch.
+        description: The Elasticsearch user to log in as, such as `elastic`. Leave it out for a cluster without security.
         type: string
         x-descriptors:
         - urn:camel:group:credentials
       password:
         title: Password
-        description: The password to connect to ElasticSearch.
+        description: The password of the Elasticsearch user in `user`.
         type: string
+        format: password
+        x-descriptors:
+        - urn:camel:group:credentials
+      apiKey:
+        title: API Key
+        description: An API key to log in with, instead of `user` and `password`. It is the `encoded` value that Elasticsearch gives when the key is created, or its `id` and `api_key` joined with a colon (`id:api_key`). It is sent in the `Authorization` header, only to the nodes of the cluster. Set either `apiKey` or `user`, not both.
+        type: string
+        example: "bXktaWQ6bXkta2V5"
         format: password
         x-descriptors:
         - urn:camel:group:credentials
       enableSSL:
         title: Enable SSL
-        description: Specifies to connect by using SSL.
+        description: If true, it connects with HTTPS. Set it to false for a cluster that is reached with plain HTTP.
         type: boolean
         default: true
       hostAddresses:
         title: Host Addresses
-        description: A comma-separated list of remote transport addresses in `ip:port format`.
+        description: The address of the Elasticsearch HTTP API, as `host:port`, or several nodes separated by commas. The port is 9200 by default.
         type: string
         example: quickstart-es-http:9200
       clusterName:
         title: ElasticSearch Cluster Name
-        description: The name of the ElasticSearch cluster.
+        description: The name of the Elasticsearch cluster. Required, but not checked against the cluster.
         type: string
         example: quickstart
       indexName:
         title: Index in ElasticSearch
-        description: The name of the ElasticSearch index.
+        description: The name of the index to store the documents in. Elasticsearch creates it when it does not exist. The `indexName` header of a message takes precedence.
         type: string
-        example: data
+        example: orders
+      sslContextParameters:
+        title: SSL Context Parameters
+        description: For TLS settings that `certificate` cannot give, such as a client certificate (mutual TLS), a trust store, or a TLS version, an `SSLContextParameters` object defined in the application, as `#bean:` followed by its name. It takes precedence over `certificate`; set one or the other.
+        type: string
+        example: "#bean:mySslContext"
       certificate:
-        title: Certificate 
-        description: The Certificate for accessing the Elasticsearch cluster. You must encode this value in base64.
+        title: Certificate
+        description: The certificate of the certificate authority (CA) that signed the certificate of the cluster, such as the `http_ca.crt` file that Elasticsearch generates, as a PEM or DER file encoded in base64 on one line, such as the output of `base64 -w0 http_ca.crt` (`base64 -i http_ca.crt` on macOS). Needed when the cluster uses a self-signed certificate, or one signed by a private CA. When it is set, only this CA is trusted; when it is not set, the certificates that Java trusts are used.
         type: string
+      connectionTimeout:
+        title: Connection Timeout
+        description: How long to wait for the connection to Elasticsearch, in milliseconds. When it is not set, it is 30000, which is 30 seconds.
+        type: integer
+        example: 5000
+      socketTimeout:
+        title: Socket Timeout
+        description: How long to wait for data from Elasticsearch, in milliseconds. When Elasticsearch sends nothing for this long, during the TLS handshake or while it stores the document, the message fails with a `SocketTimeoutException`. When it is not set, it is 30000, which is 30 seconds.
+        type: integer
+        example: 10000
+  dataTypes:
+    in:
+      default: json
+      headers:
+        indexId:
+          title: Document ID
+          description: The id of the document. A document with the same id is replaced. When it is not set, `ce-indexid` is used, and then a new id made up by Elasticsearch.
+          type: string
+        ce-indexid:
+          title: Document ID (CloudEvents)
+          description: The id of the document, when the message is a CloudEvent. Used only when `indexId` is not set.
+          type: string
+        indexName:
+          title: Index Name
+          description: The index to write to, instead of the `indexName` option. When it is not set, `ce-indexname` is used.
+          type: string
+        ce-indexname:
+          title: Index Name (CloudEvents)
+          description: The index to write to, when the message is a CloudEvent. Used only when `indexName` is not set.
+          type: string
+      types:
+        json:
+          format: "application-json"
+          description: "The document, as JSON text in bytes."
+          mediaType: application/json
   types:
     out:
       mediaType: text/plain
     in:
       mediaType: application/json
   dependencies:
-    - "camel:jackson"
+    - "camel:jackson3"
     - "camel:kamelet"
     - "camel:elasticsearch"
-    - "camel:gson"
     - "camel:bean"
   template:
     beans:
@@ -91,9 +148,12 @@ spec:
         properties:
           user: "{{?user}}"
           password: "{{?password}}"
+          apiKey: "{{?apiKey}}"
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelElasticsearch*
         - choice:
             when:
               - expression:
@@ -137,4 +197,4 @@ spec:
         - unmarshal:
             json: {}
         - to:
-            uri: "{{local-es}}:{{clusterName}}?operation=INDEX&hostAddresses={{hostAddresses}}&enableSSL={{enableSSL}}&indexName={{?indexName}}&certificatePath=base64:{{?certificate}}"
+            uri: "{{local-es}}:{{clusterName}}?operation=INDEX&hostAddresses={{hostAddresses}}&enableSSL={{enableSSL}}&indexName={{?indexName}}&certificatePath=RAW(base64:{{?certificate}})&sslContextParameters={{?sslContextParameters}}&connectionTimeout={{?connectionTimeout}}&socketTimeout={{?socketTimeout}}"

@@ -59,7 +59,7 @@ A Kamelet is a single YAML file containing a *Camel route template* (in
 `spec.template`, YAML DSL) plus a JSON-schema declaration of the *configuration
 properties* the route author binds (in `spec.definition.properties`). The
 catalog ships about 250 of these (94 sources, 95 sinks, 61 actions). A Kamelet
-is referenced by name from a route or `Pipe`; the runtime substitutes
+is referenced by name from a route; the runtime substitutes
 `{\{property}}` placeholders with the bound values and runs the template like any
 other Camel route.
 
@@ -88,8 +88,8 @@ inspect or rewrite the template.
   underlying Camel component. The catalog relies on PMC review to ship templates
   that are safe by default.
 
-| Route authors (who reference a Kamelet and bind its properties in Java, XML,
-  YAML DSL or a `Pipe`)
+| Route authors (who reference a Kamelet and bind its properties in Java, XML
+  or YAML DSL)
 | Fully trusted
 | Choose which Kamelet to use and where to place it in a route, and bind every
   property - URLs, queries, file paths, OS commands, template/expression
@@ -164,8 +164,8 @@ first is the security-relevant product.
 | Only as the delivery vehicle for family 1
 
 | `script/` helper scripts, `crds/` Go client generator,
-  `tests/camel-kamelets-itest` (Citrus), `templates/` (init `.vm` and Pipe
-  examples)
+  `tests/camel-kamelets-itest` (Citrus), `templates/` (the init `.vm`
+  template)
 | CI, documentation generation, test and scaffolding code. Not shipped to a
   runtime.
 | No - unsupported / build / examples
@@ -294,7 +294,7 @@ such, with a reference to this page.
   operator's behalf whether a bound value is trusted. Template-language Kamelets
   (`velocity-template-action`, `jslt-action`, `freemarker-template-action`,
   `mvel-template-action`, `mustache-template-action`, `xj-template-action`,
-  `string-template-action`, `chunk-template-action`) and SQL/NoSQL/GraphQL
+  `string-template-action`) and SQL/NoSQL/GraphQL
   Kamelets (`postgresql-*`, `mysql-*`, `mariadb-*`, `sqlserver-*`,
   `oracle-database-*`, `cassandra-*`, `mongodb-*`, `snowflake-*`,
   `graphql-sink`, ...) evaluate or build their template/query from an
@@ -307,8 +307,8 @@ such, with a reference to this page.
   input is operator responsibility - the behaviour is the Kamelet's documented
   contract, analogous to Camel's "bean-based dispatch via internal headers is
   intentional" limitation.
-* *Network exposure of a source Kamelet.* `webhook-source`, `http-source`,
-  `http-secured-source` and similar open a `platform-http` listener. The catalog
+* *Network exposure of a source Kamelet.* `webhook-source` and similar open a
+  `platform-http` listener. The catalog
   does not add authentication except where a Kamelet's name and properties say
   it does (`*-secured-*` variants expose auth *options* the operator must
   configure). Exposing a source to untrusted networks, or not configuring the

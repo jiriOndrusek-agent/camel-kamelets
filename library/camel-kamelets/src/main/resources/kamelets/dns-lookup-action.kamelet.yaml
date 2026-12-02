@@ -27,22 +27,55 @@ metadata:
     camel.apache.org/kamelet.namespace: "Networking"
   labels:
     camel.apache.org/kamelet.type: "action"
+    camel.apache.org/kamelet.verified: "true"
 spec:
   definition:
     title: "DNS Lookup Action"
-    description: Lookup for a domain
+    description: |-
+      Asks the DNS for the address records of a host name, such as `apache.org`, and gives them as JSON.
+
+      Use it to check that a name exists in the DNS, or to see its records and how long they may be cached, for example to monitor a domain. To get the IP address of a name, use `dns-ip-action` instead, and to ask for other kinds of record, such as mail (MX) records, use `dns-dig-action`.
+
+      Input: the name to look up, taken from the `domain-name` header, else from the `ce-domainname` header, else from the body as text.
+
+      Output: the body is a JSON array, as bytes, with one entry per record found, and the `Content-Type` header is set to `application/json`. Each entry has the type, the class and the time to live of the record.
+
+      Good to know: a name the DNS does not know fails the message with "host not found". The Kamelet has no options; it asks the DNS servers of the machine it runs on. Headers that start with `CamelDns` are removed from the message first, so they cannot change what the Kamelet does.
     type: object
   types:
     out:
       mediaType: application/json
+  dataTypes:
+    # No 'default:' here on purpose: the name can come from a header, and then the body is not used at
+    # all; a text default would still convert it, and fail on a body that is not text, such as a Map.
+    # See #3117.
+    in:
+      headers:
+        domain-name:
+          title: Domain Name
+          description: The host name to look up, such as `apache.org`. When it is not set, `ce-domainname` is used, and then the body.
+          type: string
+        ce-domainname:
+          title: Domain Name (CloudEvents)
+          description: The host name to look up, when the message is a CloudEvent. Used only when `domain-name` is not set.
+          type: string
+    out:
+      default: json
+      types:
+        json:
+          format: "application-json"
+          description: "The records found, as a JSON array in bytes."
+          mediaType: application/json
   dependencies:
-    - "camel:jackson"
+    - "camel:jackson3"
     - "camel:dns"
     - "camel:kamelet"
   template:
     from:
       uri: kamelet:source
       steps:
+        - removeHeaders:
+            pattern: CamelDns*
         - choice:
             when:
               - expression:
@@ -50,7 +83,7 @@ spec:
                     expression: "${header[domain-name]}"
                 steps:
                   - setHeader:
-                      name: CamelDnsDomain
+                      name: CamelDnsName
                       expression:
                         simple:
                           expression: "${header[domain-name]}"
@@ -59,14 +92,14 @@ spec:
                     expression: "${header[ce-domainname]}"
                 steps:
                   - setHeader:
-                      name: CamelDnsDomain
+                      name: CamelDnsName
                       expression:
                         simple:
                           expression: "${header[ce-domainname]}"
             otherwise:
               steps:
                 - setHeader:
-                    name: CamelDnsDomain
+                    name: CamelDnsName
                     expression:
                       simple:
                         expression: "${body}"

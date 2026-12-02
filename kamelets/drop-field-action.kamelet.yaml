@@ -20,6 +20,7 @@ metadata:
   name: drop-field-action
   labels:
     camel.apache.org/kamelet.type: "action"
+    camel.apache.org/kamelet.verified: "true"
   annotations:
     camel.apache.org/kamelet.support.level: "Stable"
     camel.apache.org/catalog.version: "4.24.0-SNAPSHOT"
@@ -30,17 +31,40 @@ metadata:
 spec:
   definition:
     title: "Drop Field Action"
-    description: Removes a custom field by given name from the message in transit.
+    description: |-
+      Removes one field, chosen by its name, from each message that is a JSON object.
+
+      Use it to take out a field that the next system does not accept or should not see, such as an internal ID or a password. To remove several fields, or to keep only some, use `replace-field-action`; to keep the field but hide its value, use `mask-field-action`.
+
+      Input: a JSON object, as JSON text or as parsed JSON (a Map or a Jackson `JsonNode`). Only the fields at the top level of the object are looked at. A JSON array is passed on unchanged; a body that is not JSON fails.
+
+      Output: the same object without the field. When the `Content-Type` header is `application/json`, the body is JSON text again; otherwise it is parsed JSON (a Jackson `JsonNode`), which `json-serialize-action` turns into JSON text.
+
+      Good to know: a message without the field is passed on unchanged. A field of the same name inside a nested object is not removed.
     required:
       - field
     properties:
       field:
         title: Field
-        description: The name of the field to be removed
+        description: The name of the top-level field to remove from the JSON object.
         type: string
+        example: password
     type: object
+  dataTypes:
+    # No 'default:' here on purpose: the action takes JSON text or parsed JSON as it is, and gives
+    # JSON text or parsed JSON as the Content-Type header says. A json input default would set that
+    # header to application/json, so a parsed body would come out as JSON text; an output default
+    # would pick one of the two. See #3117.
+    in:
+      headers:
+        Content-Type:
+          title: Content Type
+          description: When it is `application/json`, the body is read as JSON text and written back as JSON text. Otherwise the body comes out as parsed JSON.
+          type: string
+    out:
+      headers: {}
   dependencies:
-  - "camel:jackson"
+  - "camel:jackson3"
   - "camel:kamelet"
   - "camel:kafka"
   template:
@@ -65,7 +89,7 @@ spec:
                           expression: "true"
                   - unmarshal:
                       json:
-                        unmarshalType: com.fasterxml.jackson.databind.JsonNode
+                        unmarshalType: tools.jackson.databind.JsonNode
         - process:
             ref: "{{dropField}}"
         - choice:
@@ -76,7 +100,7 @@ spec:
                 steps:
                   - marshal:
                       json:
-                        unmarshalType: com.fasterxml.jackson.databind.JsonNode
+                        unmarshalType: tools.jackson.databind.JsonNode
                   - setHeader:
                       name: Content-Type
                       expression:

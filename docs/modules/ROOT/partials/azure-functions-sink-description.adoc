@@ -3,3 +3,20 @@
 === Authentication methods
 
 In this Kamelet you should access the function on Azure through a key token in the key parameter.
+
+The key is sent in the `x-functions-key` header, so the address of the request, which error messages and access logs show, does not hold it. The header is removed from the message after the call, also when the call fails:
+
+[source,yaml,subs='+attributes,macros']
+----
+- route:
+    from:
+      uri: "kamelet:timer-source"
+      parameters:
+        message: "hello"
+      steps:
+        - to:
+            uri: "kamelet:azure-functions-sink"
+            parameters:
+              url: "https://azure-function-demo-12234.azurewebsites.net/api/httpexample"
+              key: "{{function.key}}"
+----
